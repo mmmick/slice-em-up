@@ -1,85 +1,109 @@
 # slice em up — project notes
 
-Status: **Milestone 1 (sword feel) implemented, waiting for user feel-test + tuning.**
-Milestone 2 (bamboo cutting / slicer) not started.
+Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (rollback, P2P, up to 4) implemented.**
+User has not yet reported on sword feel; tuning pass still pending.
 
 Live: https://mmmick.github.io/slice-em-up/ (repo `mmmick/slice-em-up`, public).
-Every push to `main` deploys via `.github/workflows/deploy.yml` (npm ci → headless
-smoke run → build → Pages). The Save button only exists in dev; on Pages use "Copy JSON".
+Every push to `main` deploys via `.github/workflows/deploy.yml` (npm ci → headless determinism run →
+nettest → build → Pages). The Save button only exists in dev; on Pages use "Copy JSON".
 
 ## Commands
 
 - `npm run dev` — Vite dev server (tuning panel Save works only here)
-- `npm run typecheck` — tsc over 3 projects: client (DOM), sim (no DOM, no node types), node scripts
+- `npm run typecheck` — tsc over 3 projects: client (DOM), sim+net (no DOM, no node types), node scripts
 - `npm run build` — typecheck + production build to `dist/` (base `./`)
-- `npm run headless -- [ticks] [seed]` — runs the sim in Node, prints state hash.
-  Same args must print the same hash every time (determinism smoke test).
-- `?demo` URL param — scripted back-and-forth slashes, for testing without a mouse.
-- Dev console: `__game.sim`, `__game.tuning`, `__game.overlay`.
+- `npm run headless -- [ticks] [seed]` — sim in Node: walks to bamboo and slashes; checks that
+  save→load and serialize→deserialize replay to the same hash. Exit 1 on divergence.
+- `npm run nettest -- [seconds] [latencyMs] [jitterMs]` — host + 5 guests on a fake lossless,
+  ordered, laggy network (late joins, a leave, a spectator, mixed frame rates). Fails on any desync.
+- URL: `?demo` = scripted slashes; `#room=CODE` = join room; `#room=CODE&host` = (re)host room.
+- Dev console: `__game.session`, `__game.sim`, `__game.tuning`, `__game.overlay`.
 
 ## Versions (installed Dec 2026)
 
-three 0.187, @dimforge/rapier3d-deterministic-compat 0.21.0, tweakpane 4.0.5
-(+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript 7.0 (native tsc), tsx 4.23.
+three 0.187, @dimforge/rapier3d-deterministic-compat 0.21.0, trystero 0.27 (nostr strategy),
+tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript 7.0 (native tsc), tsx 4.23.
 
 ## Determinism
 
-- Rapier docs (JS 0.21): the WASM build is "fully cross-platform deterministic" given the
-  same Rapier version, same initial conditions, same body/collider add/remove order.
-  The Rust docs say cross-platform determinism needs the `enhanced-determinism` feature;
-  we use **`@dimforge/rapier3d-deterministic-compat`** (the enhanced-determinism build,
-  same API as rapier3d-compat) to be safe. Not yet verified across two machines —
-  compare `npm run headless` hashes on two machines/browsers before building netcode on it.
-- Inputs to Rapier must come from + - * / sqrt only. `Math.sin/cos/atan2/pow/hypot/exp` are
-  implementation-approximated, so the sim uses `src/sim/dmath.ts` (`dsin`, `dcos`, polynomial).
-  Quaternions are built from bases with Shepperd's method (sqrt only). Don't use Math.hypot.
-- Mouse deltas are quantized to 1/16 px ints in `InputFrame`; `sanitizeInput` clamps everything.
-- Seeded PRNG: `src/sim/rng.ts` (mulberry32). No Date/performance.now in sim.
-- Tuning values are part of the deterministic input. For netcode, tuning must be
-  identical on all peers (later: hash it into the session).
+- Rapier docs (JS 0.21): WASM build is "fully cross-platform deterministic" given same version, same
+  initial conditions, same add/remove order. Rust docs say that needs `enhanced-determinism`; we use
+  **`@dimforge/rapier3d-deterministic-compat`** (enhanced-determinism build, same API) to be safe.
+- Verified: snapshot → `World.restoreSnapshot` → step is bit-identical to never restoring; and two
+  Chrome tabs over real WebRTC matched every 120-tick hash. Not yet verified across different
+  CPUs/browsers (desync detector + auto-resync covers it if not).
+- Inputs to Rapier must come from + - \* / sqrt only. Use `dsin/dcos` (src/sim/dmath.ts), never
+  Math.sin/cos/atan2/pow/hypot. The slicer sorts cap points with a pseudo-angle, not atan2.
+- Mouse deltas quantized to 1/16 px ints; `sanitizeInput` clamps everything (also network input).
+- Seeded PRNG `src/sim/rng.ts`. No Date/performance.now/Math.random in sim or net.
+- Rollback state copies are shallow: **never mutate nested objects of EntityState/PlayerState in
+  place** (replace them). MeshData is immutable and shared between saved states.
 
 ## Architecture
 
-- `src/sim/` — pure simulation (Rapier only). `Sim` class: `step(InputFrame)`, fixed DT = 1/60,
-  `entities` (stable id order, plain pos/rot + `parts` shape descriptions + `shapeVersion`),
-  `debug` (target, tip pos/vel, PD saturation, last cut plane), `debugLines()`, `stateHash()`.
-  Sim imports only the *type* of tuning.json; the host passes the live object.
-- `src/client/` — `main.ts` fixed-step accumulator loop (max 8 ticks/frame, 0.25 s clamp),
-  `renderer.ts` (builds meshes from `parts`, interpolates prev→cur tick with lerp/slerp,
-  over-the-shoulder camera), `input.ts` (pointer lock → InputFrame), `debugPanel.ts`
-  (Tweakpane, slider ranges table), `debugOverlay.ts` (F1/F2), `tuning.ts` (live tuning + HMR).
-- `vite.config.ts` — dev-only `POST /__tuning/save` endpoint, validates number tree, writes src/tuning.json.
-- Tuning HMR: `tuning.ts` accepts `../tuning.json` updates and deep-assigns into the same object
-  the sim holds → no reload, no scene reset. Sword/player geometry or mass changes rebuild
-  their colliders on the next tick (`shapeVersion` bump → client rebuilds mesh).
-  `props.*` apply on scene reset (R).
+- `src/sim/` — pure simulation (Rapier only). `Sim.step(inputs[4])` at DT 1/60. Slots 0..3; slot 0's
+  input may carry `cmds` (join/leave). `saveState/loadState` (Rapier snapshot + shallow-copied JS state,
+  ~0.1 ms each), `serializeState/deserializeState` (binary for network), `hashState` (meshes excluded).
+  Bodies/colliders referenced by **handle** only (wrappers die on restore).
+- `src/sim/slicer.ts` — convex mesh plane slicer on plain arrays: clip triangles, cap with sorted
+  intersection ring (collinear points dropped), `fixConvexWinding`. MeshData.capStart marks cut-face tris.
+- `src/net/rollback.ts` — GGPO core: actual inputs per tick/slot, prediction = repeat last input
+  (cmds stripped), states[t] before tick t, rollback on mismatching late input, prune below confirmed.
+- `src/net/session.ts` — NetSession roles solo/host/guest over a `Transport` interface (no DOM).
+- `src/client/transport.ts` — Trystero (WebRTC, Nostr relays for signalling). Actions `m` (JSON string)
+  and `s` (state bytes + metadata). appId `slice-em-up.mmmick.v1`.
+- `src/client/` — main loop drives `session.update(dt)`; a Web Worker timer keeps updating while the
+  tab is hidden (rAF stops in background tabs → host alt-tab would freeze everyone otherwise).
+  Renderer rebuilds an entity's meshes when its `parts` array identity changes.
+- `vite.config.ts` — dev-only `POST /__tuning/save`.
+- Tuning HMR: deep-assigns into the live tuning object. Solo sim uses it directly. Host: panel/HMR
+  changes call `session.tuningChanged()` → resync state + tuning to guests. Guests' panel is locked.
+
+## Netcode design (star, host-authoritative inputs)
+
+- Host = room creator, always slot 0. Guest: hello → host sends state at min(confirmed+1, tick) + known
+  inputs → guest catches up (time scale up to 3x) → `ready` → host assigns free slot s, join tick
+  J = tick+2+12, puts `{join s}` in its own input at J → guest sends inputs from J (empties to fill gaps).
+- Guests send inputs to host; host relays them raw to everyone immediately and broadcasts `cf` rows
+  (all 4 slots) once a tick is complete. Host fills empty inputs for unowned slots.
+- Leave: host takes over the slot's input stream (empties) from lastReceived+1 and issues `{leave s}`.
+  Room full (4) → extra guests spectate.
+- INPUT_DELAY 2 ticks. Host stalls if 15 ticks unconfirmed, guest at 24. Guests pace to the host clock
+  (estimate from host input ticks + RTT/2, time scale 0.75–1.25).
+- Every 120 ticks guests send state hash; mismatch (or a correction older than the rollback window)
+  → host re-sends full state ("resync"). Host leaving ends the match for guests (no host migration).
+
+## Combat / cutting rules
+
+- Cut: blade collider touching a cuttable prop, relative speed at contact ≥ cutting.cutSpeedThreshold,
+  and not a flat hit (|dir·bladeFlatNormal| ≤ edgeTolerance). Plane normal = bladeAxis × velocityDir.
+  Pieces become convex-hull bodies (density kept), get velocity + separation; blade keeps
+  (1 − cutDrag) of its pre-step velocity. Pieces with volume ≥ 2·minPieceVolume stay cuttable. ≤3 cuts
+  per sword per tick, capped by cutting.maxEntities.
+- Bamboo: 4 groves × stalksPerGrove stalks × segments, all fixed. Cutting a rooted segment keeps the
+  lower piece fixed and makes everything above dynamic.
+- Kill (Bushido style): blade contact with another player's capsule at ≥ combat.killSpeed → dead,
+  lies down, sword goes limp, respawn after respawnSeconds at slot spawn. Simultaneous hits both count.
+- Collision groups: per-slot player/sword bits; own sword ignores own body; swords clash.
 
 ## Sword control (Milestone 1 design)
 
-- Player: kinematic capsule + Rapier KinematicCharacterController. Local frame x=right,
-  y=up, z=forward (this frame is LEFT-handed in world space; cross products are done in world).
-  yaw 0 faces +Z; right = (-cos yaw, 0, sin yaw).
+- Player: kinematic capsule + KinematicCharacterController. Local frame x=right, y=up, z=forward
+  (LEFT-handed in world; cross products are done in world). yaw 0 faces +Z; right = (-cos yaw, 0, sin yaw).
 - Aim: mouse moves (u,v) on a unit disc. Hand target (player-local) =
   (shoulderX + u·reachX, shoulderY + v·reachY, reachZ − arcDepth·(u²+v²)).
-- Blade axis = normalize(hand − shoulder + (0, bladeUpBias, bladeForwardBias)).
-  Edge (sword local +Z) turns toward the hand's motion direction (rate edgeTurnRate, only when
-  hand speed > edgeMinSpeed), projected ⟂ to the axis. So the edge leads the swipe and the
-  blade plane = axis × velocity = the future cut plane.
-- Sword body: origin = grip centre; colliders grip / guard / blade (thin cuboid), CCD on, can't sleep.
-  Collision groups: sword ignores player.
-- PD (every tick, resetForces/resetTorques then add): force on COM =
-  m·(ω²·posErr + 2ζω·(targetVel − v)) + gravity compensation, clamped to maxForce;
-  torque = I_world·(ωr²·rotErr + 2ζrωr·(targetAngVel − ω)), rotErr = 2·vec(q_t·q⁻¹), clamped to maxTorque.
-  ω = 2π·frequency. Target velocities are finite differences × velocityFeedforward.
+- Blade axis = normalize(hand − shoulder + (0, bladeUpBias, bladeForwardBias)). Edge (sword local +Z)
+  turns toward the hand's motion direction, projected ⟂ to the axis → blade plane = future cut plane.
+- PD: force on COM = m·(ω²·posErr + 2ζω·(targetVel − v)) + gravity comp, clamped to maxForce;
+  torque = I_world·(ωr²·rotErr + 2ζrωr·(targetAngVel − ω)), clamped to maxTorque; ω = 2π·frequency.
 
 ## Decisions log
 
-- 2026-12-14: user skipped the plan-approval step ("start creating it"); M1 built directly.
-- 2026-12-14: hosted as public repo mmmick/slice-em-up, Pages deploy via Actions on push to main.
-- Mouse = sword; hold RMB (or Q/E) to turn. Player capsule is drawn semi-transparent so it
-  never hides the sword.
-- Headless tests verified: sword follows target; fast slash into a post gets stopped and
-  deflected (tip 29 → 9 m/s on impact), no tunneling.
+- 2026-12-14: user skipped the plan-approval step; M1 built directly. Public repo + Pages via Actions.
+- 2026-12-14: user asked "continue with mvp, also add multiplayer" and chose: P2P WebRTC (no server),
+  rollback netcode, Bushido-style 1-hit kills, up to 4 players. Star topology through host, join via
+  host command, spectate when full, auto-resync on desync, worker timer for hidden tabs = my calls.
+- Out of scope still: ragdolls, enemies/AI, art, sound, menus beyond the tiny lobby bar.
 
 ---
 

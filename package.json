@@ -8,11 +8,13 @@
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sim.json && tsc -p tsconfig.node.json",
     "preview": "vite preview",
-    "headless": "tsx scripts/headless.ts"
+    "headless": "tsx scripts/headless.ts",
+    "nettest": "tsx scripts/nettest.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-deterministic-compat": "^0.21.0",
     "three": "^0.187.0",
+    "trystero": "^0.27.0",
     "tweakpane": "^4.0.5"
   },
   "devDependencies": {

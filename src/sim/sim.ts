@@ -1,7 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { dcos, dsin, PI, TAU } from './dmath';
-import { MOUSE_FIXED, sanitizeInput, type InputFrame } from './input';
+import { emptyInput, MAX_PLAYERS, MOUSE_FIXED, sanitizeInput, type InputFrame, type SimCommand } from './input';
 import { Rng } from './rng';
+import {
+  boxMesh, cylinderMesh, meshCentroid, meshVolume, sliceConvexMesh, translateMesh,
+  type MeshData, type Plane,
+} from './slicer';
 import type { Tuning } from './tuning';
 import {
   add, clampLen, cross, dot, len, lerp, norm, qConj, qFromBasis, qMul, qRotate, scale, sub, v3,
@@ -16,9 +20,10 @@ export const DT = 1 / TICK_RATE;
 export type ShapeDesc =
   | { type: 'box'; hx: number; hy: number; hz: number }
   | { type: 'cylinder'; halfHeight: number; radius: number }
-  | { type: 'capsule'; halfHeight: number; radius: number };
+  | { type: 'capsule'; halfHeight: number; radius: number }
+  | { type: 'mesh'; mesh: MeshData };
 
-export type PartRole = 'ground' | 'post' | 'box' | 'player' | 'grip' | 'guard' | 'blade';
+export type PartRole = 'ground' | 'post' | 'box' | 'bamboo' | 'player' | 'grip' | 'guard' | 'blade';
 
 export interface ShapePart {
   shape: ShapeDesc;
@@ -27,54 +32,112 @@ export interface ShapePart {
   role: PartRole;
 }
 
-export type EntityKind = 'ground' | 'post' | 'box' | 'player' | 'sword';
+export type EntityKind = 'ground' | 'post' | 'prop' | 'player' | 'sword';
 
-/** Read-only view of an entity for the client. */
-export interface EntityView {
-  readonly id: number;
-  readonly kind: EntityKind;
-  /** Bumped whenever `parts` change so the client can rebuild meshes. */
-  readonly shapeVersion: number;
-  readonly parts: readonly ShapePart[];
-  readonly pos: Readonly<V3>;
-  readonly rot: Readonly<Q4>;
-}
-
-interface Entity extends EntityView {
-  shapeVersion: number;
+interface EntityState {
+  id: number;
+  kind: EntityKind;
+  /** owning player slot for player/sword entities, else -1 */
+  slot: number;
+  /** Rapier rigid-body handle */
+  body: number;
+  /** Rapier collider handles (sword: [grip, guard, blade]) */
+  colliders: number[];
+  /** Immutable; replaced (new array) whenever the shape changes. */
   parts: ShapePart[];
+  /** sliceable mesh in body-local space (props only) */
+  mesh: MeshData | null;
+  cuttable: boolean;
+  density: number;
+  /** bamboo stalk id / segment index, -1 if none */
+  stalk: number;
+  seg: number;
   pos: V3;
   rot: Q4;
-  body: RAPIER.RigidBody;
+}
+
+/** Read-only view of an entity for the client. `parts` identity changes => rebuild mesh. */
+export type EntityView = Readonly<Pick<EntityState, 'id' | 'kind' | 'slot' | 'parts' | 'pos' | 'rot'>>;
+
+interface PlayerState {
+  slot: number;
+  active: boolean;
+  alive: boolean;
+  respawnTicks: number;
+  kills: number;
+  deaths: number;
+  lastKiller: number;
+  yaw: number;
+  vy: number;
+  aimU: number;
+  aimV: number;
+  edge: V3;
+  prevHand: V3 | null;
+  prevTargetCom: V3 | null;
+  prevTargetRot: Q4 | null;
+  /** entity ids */
+  bodyEnt: number;
+  swordEnt: number;
+  playerKey: string;
+  swordKey: string;
+  lastCut: Plane | null;
+}
+
+export type PlayerView = Readonly<PlayerState>;
+
+interface JsState {
+  tick: number;
+  nextId: number;
+  nextStalk: number;
+  rng: number;
+  entities: EntityState[];
+  players: PlayerState[];
+}
+
+/** Full rollback-able simulation state. Treat as immutable. */
+export interface SimState {
+  readonly tick: number;
+  readonly bytes: Uint8Array;
+  readonly js: JsState;
 }
 
 export interface SwordDebug {
-  /** where the PD controller wants the grip to be (world) */
   targetPos: V3;
   targetRot: Q4;
   tipPos: V3;
   tipVel: V3;
   tipSpeed: number;
-  /** normalized aim point on the swing disc, [-1,1]^2 */
   aimU: number;
   aimV: number;
   forceUsed: number;
   torqueUsed: number;
-  /** last cut plane (Milestone 2); null until something is cut */
-  lastCutPlane: { point: V3; normal: V3 } | null;
+  lastCutPlane: Plane | null;
 }
 
 // ---------------------------------------------------------------- collision groups
 
-const G_WORLD = 0x1;
-const G_PLAYER = 0x2;
-const G_SWORD = 0x4;
-const G_PROP = 0x8;
+const G_WORLD = 1 << 0;
+const G_PROP = 1 << 1;
+const G_PLAYER = (s: number): number => 1 << (2 + s);
+const G_SWORD = (s: number): number => 1 << (6 + s);
+const ALL_PLAYERS = 0b1111 << 2;
+const ALL_SWORDS = 0b1111 << 6;
 const groups = (member: number, filter: number): number => ((member << 16) | filter) >>> 0;
 const GROUPS_WORLD = groups(G_WORLD, 0xffff);
 const GROUPS_PROP = groups(G_PROP, 0xffff);
-const GROUPS_PLAYER = groups(G_PLAYER, G_WORLD | G_PROP);
-const GROUPS_SWORD = groups(G_SWORD, G_WORLD | G_PROP);
+const playerGroups = (s: number): number => groups(G_PLAYER(s), G_WORLD | G_PROP | (ALL_SWORDS & ~G_SWORD(s)) | (ALL_PLAYERS & ~G_PLAYER(s)));
+/** what the character controller treats as obstacles */
+const playerMoveGroups = (s: number): number => groups(G_PLAYER(s), G_WORLD | G_PROP | (ALL_PLAYERS & ~G_PLAYER(s)));
+const swordGroups = (s: number): number =>
+  groups(G_SWORD(s), G_WORLD | G_PROP | (ALL_PLAYERS & ~G_PLAYER(s)) | (ALL_SWORDS & ~G_SWORD(s)));
+
+const SQRT1_2 = 0.7071067811865476;
+const SPAWNS: { x: number; z: number; yaw: number }[] = [
+  { x: 0, z: -3, yaw: 0 },
+  { x: 0, z: 3, yaw: PI },
+  { x: -3, z: 0, yaw: PI / 2 },
+  { x: 3, z: 0, yaw: -PI / 2 },
+];
 
 let rapierReady: Promise<void> | null = null;
 /** Must be awaited once before constructing a Sim. */
@@ -93,67 +156,74 @@ function playerGeomKey(t: Tuning): string {
   return [t.player.radius, t.player.halfHeight].join(',');
 }
 
+const emptyDebug = (): SwordDebug => ({
+  targetPos: v3(), targetRot: { x: 0, y: 0, z: 0, w: 1 }, tipPos: v3(), tipVel: v3(), tipSpeed: 0,
+  aimU: 0, aimV: 0, forceUsed: 0, torqueUsed: 0, lastCutPlane: null,
+});
+
+interface PreStep {
+  lin: V3;
+  ang: V3;
+  com: V3;
+}
+
 // ---------------------------------------------------------------- Sim
 
+export interface SimOptions {
+  seed?: number;
+  /** player slots active from tick 0 (solo / host = [0]) */
+  players?: number[];
+}
+
 export class Sim {
-  readonly seed: number;
-  tick = 0;
   tuning: Tuning;
-  readonly debug: SwordDebug;
+  /** Per-slot sword debug info (derived, not part of the rollback state). */
+  readonly debug: SwordDebug[] = Array.from({ length: MAX_PLAYERS }, emptyDebug);
 
-  private readonly world: RAPIER.World;
-  private readonly rng: Rng;
-  private readonly ents: Entity[] = [];
-  private nextId = 1;
-
-  // player
-  private player!: Entity;
-  private playerCollider!: RAPIER.Collider;
-  private readonly controller: RAPIER.KinematicCharacterController;
-  private yaw = 0;
-  private vy = 0;
-  private playerKey = '';
-
-  // sword / aim
-  private sword!: Entity;
-  private swordColliders: RAPIER.Collider[] = [];
-  private swordKey = '';
-  private aimU = 0;
-  private aimV = 0;
-  private edgeLocal: V3 = v3(0, -1, 0);
-  private prevHandLocal: V3 | null = null;
-  private prevTargetCom: V3 | null = null;
-  private prevTargetRot: Q4 | null = null;
+  private world: RAPIER.World;
+  private controller: RAPIER.KinematicCharacterController;
+  private readonly rng = new Rng(1);
+  private s!: JsState;
+  private byId = new Map<number, EntityState>();
+  private byBody = new Map<number, EntityState>();
 
   /** call `await initPhysics()` first */
-  constructor(tuning: Tuning, seed = 1) {
+  constructor(tuning: Tuning, opts: SimOptions = {}, from?: SimState) {
     this.tuning = tuning;
-    this.seed = seed;
-    this.rng = new Rng(seed);
+    if (from) {
+      this.world = RAPIER.World.restoreSnapshot(from.bytes);
+      this.controller = this.makeController();
+      this.adoptJs(from.js);
+      return;
+    }
     this.world = new RAPIER.World({ x: 0, y: tuning.physics.gravity, z: 0 });
     this.world.timestep = DT;
-    this.controller = this.world.createCharacterController(0.02);
-    this.controller.setApplyImpulsesToDynamicBodies(true);
-    this.controller.enableSnapToGround(0.2);
-    this.controller.setMaxSlopeClimbAngle(0.8);
-    this.debug = {
-      targetPos: v3(), targetRot: { x: 0, y: 0, z: 0, w: 1 }, tipPos: v3(), tipVel: v3(), tipSpeed: 0,
-      aimU: 0, aimV: 0, forceUsed: 0, torqueUsed: 0, lastCutPlane: null,
+    this.controller = this.makeController();
+    this.rng.state = opts.seed ?? 1;
+    this.s = {
+      tick: 0, nextId: 1, nextStalk: 1, rng: this.rng.state, entities: [],
+      players: Array.from({ length: MAX_PLAYERS }, (_, slot) => this.blankPlayer(slot)),
     };
     this.buildLevel();
+    for (const slot of opts.players ?? [0]) this.joinPlayer(slot);
     this.syncEntities();
+  }
+
+  get tick(): number {
+    return this.s.tick;
   }
 
   /** Entities in stable (creation / id) order. */
   get entities(): readonly EntityView[] {
-    return this.ents;
+    return this.s.entities;
   }
 
-  get playerId(): number {
-    return this.player.id;
+  get players(): readonly PlayerView[] {
+    return this.s.players;
   }
-  get swordId(): number {
-    return this.sword.id;
+
+  playerEntityId(slot: number): number {
+    return this.s.players[slot]?.bodyEnt ?? -1;
   }
 
   /** Swap in a new tuning object (e.g. after HMR). Geometry changes apply next step. */
@@ -161,95 +231,268 @@ export class Sim {
     this.tuning = t;
   }
 
-  // ------------------------------------------------------------ level
+  private makeController(): RAPIER.KinematicCharacterController {
+    const c = this.world.createCharacterController(0.02);
+    c.setApplyImpulsesToDynamicBodies(true);
+    c.enableSnapToGround(0.2);
+    c.setMaxSlopeClimbAngle(0.8);
+    return c;
+  }
 
-  private addEntity(kind: EntityKind, body: RAPIER.RigidBody, parts: ShapePart[], cgroups: number,
-    opts: { friction?: number; restitution?: number; mass?: number } = {}): Entity {
-    for (const p of parts) {
-      const desc = colliderFor(p.shape)
-        .setTranslation(p.offset.x, p.offset.y, p.offset.z)
-        .setCollisionGroups(cgroups)
-        .setFriction(opts.friction ?? 0.6)
-        .setRestitution(opts.restitution ?? 0.05);
-      if (opts.mass !== undefined) desc.setMass(opts.mass / parts.length);
-      this.world.createCollider(desc, body);
-    }
-    const e: Entity = {
-      id: this.nextId++, kind, shapeVersion: 1, parts, body,
-      pos: v3(), rot: { x: 0, y: 0, z: 0, w: 1 },
+  private blankPlayer(slot: number): PlayerState {
+    return {
+      slot, active: false, alive: false, respawnTicks: 0, kills: 0, deaths: 0, lastKiller: -1,
+      yaw: 0, vy: 0, aimU: 0, aimV: 0, edge: v3(0, -1, 0), prevHand: null, prevTargetCom: null, prevTargetRot: null,
+      bodyEnt: -1, swordEnt: -1, playerKey: '', swordKey: '', lastCut: null,
     };
-    this.ents.push(e);
+  }
+
+  // ------------------------------------------------------------ state save / load
+
+  saveState(): SimState {
+    this.s.rng = this.rng.state;
+    return {
+      tick: this.s.tick,
+      bytes: this.world.takeSnapshot(),
+      js: copyJs(this.s),
+    };
+  }
+
+  loadState(st: SimState): void {
+    this.world.free();
+    this.world = RAPIER.World.restoreSnapshot(st.bytes);
+    this.controller = this.makeController();
+    this.adoptJs(st.js);
+  }
+
+  private adoptJs(js: JsState): void {
+    this.s = copyJs(js);
+    this.rng.state = this.s.rng;
+    this.byId.clear();
+    this.byBody.clear();
+    for (const e of this.s.entities) {
+      this.byId.set(e.id, e);
+      this.byBody.set(e.body, e);
+    }
+  }
+
+  static fromState(tuning: Tuning, st: SimState): Sim {
+    return new Sim(tuning, {}, st);
+  }
+
+  /** Deterministic hash of a state (physics snapshot + gameplay state, meshes excluded). */
+  static hashState(st: SimState): string {
+    let h = 0x811c9dc5;
+    const b = st.bytes;
+    for (let i = 0; i < b.length; i++) {
+      h ^= b[i]!;
+      h = Math.imul(h, 0x01000193);
+    }
+    const json = JSON.stringify(st.js, (k, v: unknown) => (k === 'mesh' || k === 'parts' ? undefined : v));
+    for (let i = 0; i < json.length; i++) {
+      h ^= json.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  /** Binary form of a state for the network: [u32 jsonLen][ascii json][rapier snapshot]. */
+  static serializeState(st: SimState): Uint8Array {
+    const json = JSON.stringify({ tick: st.tick, js: st.js }, (_k, v: unknown) => {
+      if (v instanceof Float32Array) return { f32: Array.from(v) };
+      if (v instanceof Uint32Array) return { u32: Array.from(v) };
+      return v;
+    });
+    const out = new Uint8Array(4 + json.length + st.bytes.length);
+    new DataView(out.buffer).setUint32(0, json.length, true);
+    for (let i = 0; i < json.length; i++) {
+      const c = json.charCodeAt(i);
+      if (c > 127) throw new Error('state json must be ascii');
+      out[4 + i] = c;
+    }
+    out.set(st.bytes, 4 + json.length);
+    return out;
+  }
+
+  static deserializeState(data: Uint8Array): SimState {
+    const n = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true);
+    let json = '';
+    const CHUNK = 8192;
+    for (let i = 0; i < n; i += CHUNK) {
+      json += String.fromCharCode(...data.subarray(4 + i, 4 + Math.min(n, i + CHUNK)));
+    }
+    const parsed = JSON.parse(json, (_k, v: unknown) => {
+      if (v && typeof v === 'object' && 'f32' in v) return new Float32Array((v as { f32: number[] }).f32);
+      if (v && typeof v === 'object' && 'u32' in v) return new Uint32Array((v as { u32: number[] }).u32);
+      return v;
+    }) as { tick: number; js: JsState };
+    return { tick: parsed.tick, js: parsed.js, bytes: data.slice(4 + n) };
+  }
+
+  // ------------------------------------------------------------ entity helpers
+
+  private body(e: EntityState): RAPIER.RigidBody {
+    return this.world.getRigidBody(e.body);
+  }
+
+  private addEntity(fields: Omit<EntityState, 'id' | 'pos' | 'rot'>): EntityState {
+    const e: EntityState = { ...fields, id: this.s.nextId++, pos: v3(), rot: { x: 0, y: 0, z: 0, w: 1 } };
+    const b = this.world.getRigidBody(e.body);
+    const p = b.translation(), r = b.rotation();
+    e.pos = { x: p.x, y: p.y, z: p.z };
+    e.rot = { x: r.x, y: r.y, z: r.z, w: r.w };
+    this.s.entities.push(e);
+    this.byId.set(e.id, e);
+    this.byBody.set(e.body, e);
     return e;
   }
 
+  private removeEntity(e: EntityState): void {
+    const b = this.world.getRigidBody(e.body);
+    if (b) this.world.removeRigidBody(b);
+    const i = this.s.entities.indexOf(e);
+    if (i >= 0) this.s.entities.splice(i, 1);
+    this.byId.delete(e.id);
+    this.byBody.delete(e.body);
+  }
+
+  private simpleBody(kind: EntityKind, desc: RAPIER.RigidBodyDesc, part: ShapePart, cgroups: number, friction = 0.6): EntityState {
+    const body = this.world.createRigidBody(desc);
+    const c = this.world.createCollider(
+      colliderFor(part.shape)!.setCollisionGroups(cgroups).setFriction(friction).setRestitution(0.05), body);
+    return this.addEntity({
+      kind, slot: -1, body: body.handle, colliders: [c.handle], parts: [part], mesh: null,
+      cuttable: false, density: 0, stalk: -1, seg: -1,
+    });
+  }
+
+  /** Dynamic or fixed convex prop built from a mesh (cuttable). Returns null if the hull fails. */
+  private meshProp(mesh: MeshData, pos: V3, rot: Q4, fixed: boolean, role: PartRole, density: number,
+    stalk = -1, seg = -1): EntityState | null {
+    const desc = RAPIER.ColliderDesc.convexHull(mesh.positions);
+    if (!desc) return null;
+    const bdesc = (fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true))
+      .setTranslation(pos.x, pos.y, pos.z)
+      .setRotation(rot);
+    const body = this.world.createRigidBody(bdesc);
+    const c = this.world.createCollider(
+      desc.setCollisionGroups(GROUPS_PROP).setDensity(density).setFriction(0.7).setRestitution(0.05), body);
+    const vol = meshVolume(mesh);
+    return this.addEntity({
+      kind: 'prop', slot: -1, body: body.handle, colliders: [c.handle],
+      parts: [{ shape: { type: 'mesh', mesh }, offset: v3(), role }], mesh,
+      cuttable: vol >= 2 * this.tuning.cutting.minPieceVolume, density, stalk, seg,
+    });
+  }
+
+  // ------------------------------------------------------------ level
+
   private buildLevel(): void {
     const t = this.tuning;
-    const W = this.world;
+    const RB = RAPIER.RigidBodyDesc;
 
-    // ground: top surface at y = 0
-    this.addEntity('ground', W.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0)),
-      [{ shape: { type: 'box', hx: 40, hy: 0.5, hz: 40 }, offset: v3(), role: 'ground' }], GROUPS_WORLD, { friction: 0.9 });
+    this.simpleBody('ground', RB.fixed().setTranslation(0, -0.5, 0),
+      { shape: { type: 'box', hx: 40, hy: 0.5, hz: 40 }, offset: v3(), role: 'ground' }, GROUPS_WORLD, 0.9);
 
-    // static posts in an arc in front of the player (player faces +Z)
-    const postCount = 5;
-    for (let i = 0; i < postCount; i++) {
-      const a = -0.9 + (1.8 * i) / (postCount - 1);
-      const r = 3.2 + this.rng.range(-0.3, 0.3);
+    // posts in a ring around the arena
+    for (let i = 0; i < 8; i++) {
+      const a = (TAU * (i + 0.5)) / 8;
+      const r = 7 + this.rng.range(-0.4, 0.4);
       const h = 1.6 + this.rng.range(-0.2, 0.4);
-      const x = dsin(a) * r;
-      const z = dcos(a) * r;
-      const round = i % 2 === 0;
-      const shape: ShapeDesc = round
+      const shape: ShapeDesc = i % 2 === 0
         ? { type: 'cylinder', halfHeight: h / 2, radius: 0.12 }
         : { type: 'box', hx: 0.11, hy: h / 2, hz: 0.11 };
-      this.addEntity('post', W.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, h / 2, z)),
-        [{ shape, offset: v3(), role: 'post' }], GROUPS_WORLD);
+      this.simpleBody('post', RB.fixed().setTranslation(dsin(a) * r, h / 2, dcos(a) * r),
+        { shape, offset: v3(), role: 'post' }, GROUPS_WORLD);
     }
 
-    // dynamic box to swing at
+    // dynamic boxes near the centre
     const s = t.props.boxSize / 2;
-    this.addEntity('box',
-      W.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0.6, s, 1.9).setCcdEnabled(true)),
-      [{ shape: { type: 'box', hx: s, hy: s, hz: s }, offset: v3(), role: 'box' }], GROUPS_PROP,
-      { mass: t.props.boxMass, friction: 0.7 });
+    const bm = boxMesh(s, s, s);
+    const boxDensity = t.props.boxMass / meshVolume(bm);
+    this.meshProp(bm, v3(0.8, s, -1.4), { x: 0, y: 0, z: 0, w: 1 }, false, 'box', boxDensity);
+    this.meshProp(bm, v3(-1.0, s, 1.1), yawQuat(0.5), false, 'box', boxDensity);
 
-    // player capsule (kinematic, moved by the character controller)
-    const ph = t.player.halfHeight + t.player.radius;
-    const pBody = W.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, ph + 0.02, 0));
-    this.player = this.addEntity('player', pBody, [], GROUPS_PLAYER);
-    this.rebuildPlayer();
-
-    // sword: dynamic body, origin = grip centre (where the hand holds it)
-    const handStart = add(pBody.translation(), this.handLocalToWorld(this.handLocal()));
-    const sBody = W.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(handStart.x, handStart.y, handStart.z)
-        .setCcdEnabled(true)
-        .setCanSleep(false),
-    );
-    this.sword = this.addEntity('sword', sBody, [], GROUPS_SWORD);
-    this.rebuildSword();
+    // bamboo groves on the diagonals: rooted (fixed) segments
+    const b = t.bamboo;
+    const segs = Math.max(1, Math.round(b.segments));
+    const segMesh = cylinderMesh(b.radius, b.segmentLength / 2, 10);
+    for (const [gx, gz] of [[3.4, 3.4], [-3.4, 3.4], [3.4, -3.4], [-3.4, -3.4]] as const) {
+      for (let i = 0; i < Math.max(1, Math.round(b.stalksPerGrove)); i++) {
+        const x = gx + this.rng.range(-0.7, 0.7);
+        const z = gz + this.rng.range(-0.7, 0.7);
+        const stalk = this.s.nextStalk++;
+        for (let k = 0; k < segs; k++) {
+          const y = (k + 0.5) * b.segmentLength + k * 0.002;
+          this.meshProp(segMesh, v3(x, y, z), { x: 0, y: 0, z: 0, w: 1 }, true, 'bamboo', b.density, stalk, k);
+        }
+      }
+    }
   }
 
-  private rebuildPlayer(): void {
+  // ------------------------------------------------------------ players
+
+  private joinPlayer(slot: number): void {
+    const p = this.s.players[slot];
+    if (!p || p.active) return;
+    Object.assign(p, this.blankPlayer(slot));
+    p.active = true;
+    p.alive = true;
+    const sp = SPAWNS[slot]!;
+    p.yaw = sp.yaw;
     const t = this.tuning;
-    if (this.playerCollider) this.world.removeCollider(this.playerCollider, false);
-    const shape: ShapeDesc = { type: 'capsule', halfHeight: t.player.halfHeight, radius: t.player.radius };
-    this.playerCollider = this.world.createCollider(
-      colliderFor(shape).setCollisionGroups(GROUPS_PLAYER).setFriction(0), this.player.body);
-    this.player.parts = [{ shape, offset: v3(), role: 'player' }];
-    this.player.shapeVersion++;
-    // make sure the new capsule is not sunk into the floor
-    const p = this.player.body.translation();
-    const minY = t.player.halfHeight + t.player.radius + 0.02;
-    if (p.y < minY) this.player.body.setTranslation({ x: p.x, y: minY, z: p.z }, true);
-    this.playerKey = playerGeomKey(t);
+    const ph = t.player.halfHeight + t.player.radius;
+    const pBody = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(sp.x, ph + 0.02, sp.z).setRotation(yawQuat(p.yaw)));
+    const pe = this.addEntity({
+      kind: 'player', slot, body: pBody.handle, colliders: [], parts: [], mesh: null,
+      cuttable: false, density: 0, stalk: -1, seg: -1,
+    });
+    p.bodyEnt = pe.id;
+    this.rebuildPlayerCollider(p);
+
+    const hand = add(v3(sp.x, ph + 0.02, sp.z), this.localToWorld(p.yaw, this.handLocal(p)));
+    const sBody = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(hand.x, hand.y, hand.z).setCcdEnabled(true).setCanSleep(false));
+    const se = this.addEntity({
+      kind: 'sword', slot, body: sBody.handle, colliders: [], parts: [], mesh: null,
+      cuttable: false, density: 0, stalk: -1, seg: -1,
+    });
+    p.swordEnt = se.id;
+    this.rebuildSword(p);
   }
 
-  private rebuildSword(): void {
+  private leavePlayer(slot: number): void {
+    const p = this.s.players[slot];
+    if (!p || !p.active) return;
+    for (const id of [p.swordEnt, p.bodyEnt]) {
+      const e = this.byId.get(id);
+      if (e) this.removeEntity(e);
+    }
+    const kept = { kills: p.kills, deaths: p.deaths };
+    Object.assign(p, this.blankPlayer(slot), kept);
+  }
+
+  private rebuildPlayerCollider(p: PlayerState): void {
+    const t = this.tuning;
+    const e = this.byId.get(p.bodyEnt)!;
+    for (const h of e.colliders) this.world.removeCollider(this.world.getCollider(h), false);
+    const shape: ShapeDesc = { type: 'capsule', halfHeight: t.player.halfHeight, radius: t.player.radius };
+    const c = this.world.createCollider(
+      colliderFor(shape)!.setCollisionGroups(playerGroups(p.slot)).setFriction(0), this.body(e));
+    e.colliders = [c.handle];
+    e.parts = [{ shape, offset: v3(), role: 'player' }];
+    const b = this.body(e);
+    const pos = b.translation();
+    const minY = t.player.halfHeight + t.player.radius + 0.02;
+    if (p.alive && pos.y < minY) b.setTranslation({ x: pos.x, y: minY, z: pos.z }, true);
+    p.playerKey = playerGeomKey(t);
+  }
+
+  private rebuildSword(p: PlayerState): void {
     const s = this.tuning.sword;
-    for (const c of this.swordColliders) this.world.removeCollider(c, false);
-    this.swordColliders = [];
+    const e = this.byId.get(p.swordEnt)!;
+    for (const h of e.colliders) this.world.removeCollider(this.world.getCollider(h), false);
     const gripTop = s.gripLength / 2;
     const guardH = 0.012;
     const parts: ShapePart[] = [
@@ -262,21 +505,21 @@ export class Sim {
       },
     ];
     const masses = [s.hiltMass * 0.7, s.hiltMass * 0.3, s.bladeMass];
-    parts.forEach((p, i) => {
-      const desc = colliderFor(p.shape)
-        .setTranslation(p.offset.x, p.offset.y, p.offset.z)
-        .setCollisionGroups(GROUPS_SWORD)
-        .setFriction(s.friction)
-        .setRestitution(s.restitution)
-        .setMass(masses[i] ?? 0.1);
-      this.swordColliders.push(this.world.createCollider(desc, this.sword.body));
-    });
-    this.sword.parts = parts;
-    this.sword.shapeVersion++;
-    this.swordKey = swordGeomKey(this.tuning);
+    const body = this.body(e);
+    e.colliders = parts.map((part, i) =>
+      this.world.createCollider(
+        colliderFor(part.shape)!
+          .setTranslation(part.offset.x, part.offset.y, part.offset.z)
+          .setCollisionGroups(swordGroups(p.slot))
+          .setFriction(s.friction)
+          .setRestitution(s.restitution)
+          .setMass(masses[i] ?? 0.1),
+        body,
+      ).handle);
+    e.parts = parts;
+    p.swordKey = swordGeomKey(this.tuning);
   }
 
-  /** Blade tip in sword-local coordinates. */
   private tipLocal(): V3 {
     const s = this.tuning.sword;
     return v3(0, s.gripLength / 2 + 0.024 + s.bladeLength, 0);
@@ -285,147 +528,180 @@ export class Sim {
   // ------------------------------------------------------------ aim helpers
 
   /** Hand position in player-local space (x right, y up, z forward; origin = capsule centre). */
-  private handLocal(): V3 {
+  private handLocal(p: PlayerState): V3 {
     const a = this.tuning.aim;
-    const u = this.aimU, v = this.aimV;
-    return v3(a.shoulderX + u * a.reachX, a.shoulderY + v * a.reachY, a.reachZ - a.arcDepth * (u * u + v * v));
+    const u = p.aimU, w = p.aimV;
+    return v3(a.shoulderX + u * a.reachX, a.shoulderY + w * a.reachY, a.reachZ - a.arcDepth * (u * u + w * w));
   }
 
-  private basis(): { right: V3; up: V3; fwd: V3 } {
-    const s = dsin(this.yaw), c = dcos(this.yaw);
-    return { right: v3(-c, 0, s), up: v3(0, 1, 0), fwd: v3(s, 0, c) };
-  }
-
-  /** Player-local direction -> world direction (note: local frame is left-handed). */
-  private handLocalToWorld(l: V3): V3 {
-    const { right, up, fwd } = this.basis();
-    return add(add(scale(right, l.x), scale(up, l.y)), scale(fwd, l.z));
+  /** Player-local direction -> world direction (local frame is left-handed: x = right). */
+  private localToWorld(yaw: number, l: V3): V3 {
+    const s = dsin(yaw), c = dcos(yaw);
+    return v3(-c * l.x + s * l.z, l.y, s * l.x + c * l.z);
   }
 
   // ------------------------------------------------------------ step
 
-  step(rawInput: Partial<InputFrame>): void {
-    const input = sanitizeInput(rawInput);
+  /** Advance one tick. `inputs[slot]` for each player slot (missing => empty input). */
+  step(inputs: readonly (Partial<InputFrame> | undefined)[]): void {
     const t = this.tuning;
     const W = this.world;
+    const frames = Array.from({ length: MAX_PLAYERS }, (_, i) => sanitizeInput(inputs[i] ?? emptyInput()));
+
+    for (const c of frames[0]!.cmds ?? []) this.applyCommand(c);
 
     W.gravity = { x: 0, y: t.physics.gravity, z: 0 };
     W.numSolverIterations = Math.max(1, Math.round(t.physics.solverIterations));
     W.maxCcdSubsteps = Math.max(1, Math.round(t.physics.maxCcdSubsteps));
-    if (playerGeomKey(t) !== this.playerKey) this.rebuildPlayer();
-    if (swordGeomKey(t) !== this.swordKey) this.rebuildSword();
 
-    this.stepPlayer(input);
-    this.stepSword(input);
+    const pre: (PreStep | null)[] = [];
+    for (const p of this.s.players) {
+      pre.push(null);
+      if (!p.active) continue;
+      if (playerGeomKey(t) !== p.playerKey) this.rebuildPlayerCollider(p);
+      if (swordGeomKey(t) !== p.swordKey) this.rebuildSword(p);
+      const sword = this.body(this.byId.get(p.swordEnt)!);
+      if (p.alive) {
+        this.stepPlayer(p, frames[p.slot]!);
+        this.stepSword(p, frames[p.slot]!);
+      } else {
+        this.stepDead(p);
+      }
+      sword.setLinearDamping(t.sword.linearDamping);
+      sword.setAngularDamping(t.sword.angularDamping);
+      const l = sword.linvel(), a = sword.angvel(), c = sword.worldCom();
+      pre[p.slot] = { lin: { x: l.x, y: l.y, z: l.z }, ang: { x: a.x, y: a.y, z: a.z }, com: { x: c.x, y: c.y, z: c.z } };
+    }
 
     W.step();
-    this.tick++;
+    this.s.tick++;
+
+    this.processCuts(pre);
+    this.processKills(pre);
+    this.processRespawns();
     this.syncEntities();
   }
 
-  private stepPlayer(input: InputFrame): void {
-    const t = this.tuning;
-    this.yaw -= (input.lookDX / MOUSE_FIXED) * t.player.lookSensitivity;
-    this.yaw -= input.turn * t.player.turnKeySpeed * DT;
-    while (this.yaw > PI) this.yaw -= TAU;
-    while (this.yaw < -PI) this.yaw += TAU;
-
-    const { right, fwd } = this.basis();
-    let move = add(scale(right, input.moveX), scale(fwd, input.moveZ));
-    move = clampLen(move, 1);
-    move = scale(move, t.player.moveSpeed * DT);
-
-    this.vy += t.physics.gravity * DT;
-    const desired = v3(move.x, this.vy * DT, move.z);
-    this.controller.computeColliderMovement(this.playerCollider, desired,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS_PLAYER);
-    const m = this.controller.computedMovement();
-    if (this.controller.computedGrounded() && this.vy < 0) this.vy = 0;
-
-    const p = this.player.body.translation();
-    this.player.body.setNextKinematicTranslation({ x: p.x + m.x, y: p.y + m.y, z: p.z + m.z });
-    this.player.body.setNextKinematicRotation(yawQuat(this.yaw));
+  private applyCommand(c: SimCommand): void {
+    if (c.t === 'join') this.joinPlayer(c.slot);
+    else this.leavePlayer(c.slot);
   }
 
-  private stepSword(input: InputFrame): void {
+  private stepPlayer(p: PlayerState, input: InputFrame): void {
+    const t = this.tuning;
+    p.yaw -= (input.lookDX / MOUSE_FIXED) * t.player.lookSensitivity;
+    p.yaw -= input.turn * t.player.turnKeySpeed * DT;
+    while (p.yaw > PI) p.yaw -= TAU;
+    while (p.yaw < -PI) p.yaw += TAU;
+
+    let move = this.localToWorld(p.yaw, v3(input.moveX, 0, input.moveZ));
+    move = scale(clampLen(move, 1), t.player.moveSpeed * DT);
+
+    p.vy += t.physics.gravity * DT;
+    const e = this.byId.get(p.bodyEnt)!;
+    const collider = this.world.getCollider(e.colliders[0]!);
+    this.controller.computeColliderMovement(collider, v3(move.x, p.vy * DT, move.z),
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, playerMoveGroups(p.slot));
+    const m = this.controller.computedMovement();
+    if (this.controller.computedGrounded() && p.vy < 0) p.vy = 0;
+
+    const body = this.body(e);
+    const pos = body.translation();
+    body.setNextKinematicTranslation({ x: pos.x + m.x, y: pos.y + m.y, z: pos.z + m.z });
+    body.setNextKinematicRotation(yawQuat(p.yaw));
+  }
+
+  private stepDead(p: PlayerState): void {
+    const t = this.tuning;
+    const body = this.body(this.byId.get(p.bodyEnt)!);
+    const pos = body.translation();
+    // lie down: yaw, then 90 degrees about the local right axis
+    const lying = qMul(yawQuat(p.yaw), { x: -SQRT1_2, y: 0, z: 0, w: SQRT1_2 });
+    body.setNextKinematicTranslation({ x: pos.x, y: t.player.radius + 0.01, z: pos.z });
+    body.setNextKinematicRotation(lying);
+    const sword = this.body(this.byId.get(p.swordEnt)!);
+    sword.resetForces(true);
+    sword.resetTorques(true);
+    p.prevHand = null;
+    p.prevTargetCom = null;
+    p.prevTargetRot = null;
+  }
+
+  /** Sword target (grip position + orientation) for a player, updating the edge direction. */
+  private swordTarget(p: PlayerState, updateEdge: boolean): { pos: V3; rot: Q4 } {
+    const a = this.tuning.aim;
+    const hand = this.handLocal(p);
+    if (updateEdge) {
+      const motion = p.prevHand ? sub(hand, p.prevHand) : v3();
+      p.prevHand = hand;
+      if (len(motion) / DT > a.edgeMinSpeed) {
+        p.edge = norm(lerp(p.edge, norm(motion), Math.min(1, Math.max(0, a.edgeTurnRate))), p.edge);
+      }
+    }
+    const axisLocal = norm(add(sub(hand, v3(0, a.shoulderY, 0)), v3(0, a.bladeUpBias, a.bladeForwardBias)), v3(0, 0, 1));
+    let edgePerp = sub(p.edge, scale(axisLocal, dot(p.edge, axisLocal)));
+    if (len(edgePerp) < 1e-3) {
+      const fb = v3(0, -1, 0.3);
+      edgePerp = sub(fb, scale(axisLocal, dot(fb, axisLocal)));
+    }
+    edgePerp = norm(edgePerp, v3(0, -1, 0));
+    const Yw = norm(this.localToWorld(p.yaw, axisLocal));
+    const Zw = norm(this.localToWorld(p.yaw, edgePerp));
+    const Xw = norm(cross(Yw, Zw));
+    const rot = qFromBasis(Xw, Yw, cross(Xw, Yw));
+    const body = this.body(this.byId.get(p.bodyEnt)!);
+    const base = p.alive ? body.nextTranslation() : body.translation();
+    return { pos: add(base, this.localToWorld(p.yaw, hand)), rot };
+  }
+
+  private stepSword(p: PlayerState, input: InputFrame): void {
     const t = this.tuning;
     const a = t.aim;
     const pd = t.pd;
-    const body = this.sword.body;
+    const body = this.body(this.byId.get(p.swordEnt)!);
 
-    // --- move the aim point across the swing disc
-    this.aimU += (input.aimDX / MOUSE_FIXED) * a.sensitivity;
-    this.aimV -= (input.aimDY / MOUSE_FIXED) * a.sensitivity;
+    p.aimU += (input.aimDX / MOUSE_FIXED) * a.sensitivity;
+    p.aimV -= (input.aimDY / MOUSE_FIXED) * a.sensitivity;
     if (a.returnToCenter > 0) {
       const k = Math.min(1, a.returnToCenter * DT);
-      this.aimU -= this.aimU * k;
-      this.aimV -= this.aimV * k;
+      p.aimU -= p.aimU * k;
+      p.aimV -= p.aimV * k;
     }
-    const r2 = this.aimU * this.aimU + this.aimV * this.aimV;
+    const r2 = p.aimU * p.aimU + p.aimV * p.aimV;
     if (r2 > 1) {
       const r = Math.sqrt(r2);
-      this.aimU /= r;
-      this.aimV /= r;
+      p.aimU /= r;
+      p.aimV /= r;
     }
 
-    // --- hand target + blade orientation (player-local)
-    const hand = this.handLocal();
-    const motion = this.prevHandLocal ? sub(hand, this.prevHandLocal) : v3();
-    this.prevHandLocal = hand;
-    const handSpeed = len(motion) / DT;
-    if (handSpeed > a.edgeMinSpeed) {
-      // the edge leads: it turns toward the direction the hand is moving
-      this.edgeLocal = norm(lerp(this.edgeLocal, norm(motion), Math.min(1, Math.max(0, a.edgeTurnRate))), this.edgeLocal);
-    }
-    const axisLocal = norm(add(sub(hand, v3(0, a.shoulderY, 0)), v3(0, a.bladeUpBias, a.bladeForwardBias)), v3(0, 0, 1));
-    let edgePerp = sub(this.edgeLocal, scale(axisLocal, dot(this.edgeLocal, axisLocal)));
-    if (len(edgePerp) < 1e-3) {
-      // edge parallel to blade: fall back to "edge down/forward"
-      edgePerp = sub(v3(0, -1, 0.3), scale(axisLocal, dot(v3(0, -1, 0.3), axisLocal)));
-    }
-    edgePerp = norm(edgePerp, v3(0, -1, 0));
+    const { pos: targetPos, rot: targetRot } = this.swordTarget(p, true);
 
-    // --- to world. Y = blade axis, Z = edge, X = flat normal
-    const Yw = norm(this.handLocalToWorld(axisLocal));
-    const Zw = norm(this.handLocalToWorld(edgePerp));
-    const Xw = norm(cross(Yw, Zw));
-    const targetRot = qFromBasis(Xw, Yw, cross(Xw, Yw));
-    const playerNext = this.player.body.nextTranslation();
-    const targetPos = add(playerNext, this.handLocalToWorld(hand));
-
-    // --- linear PD on the centre of mass
+    // linear PD on the centre of mass
     const mass = body.mass();
     const com = body.worldCom();
     const targetCom = add(targetPos, qRotate(targetRot, body.localCom()));
-    const targetVel = this.prevTargetCom
-      ? scale(sub(targetCom, this.prevTargetCom), pd.velocityFeedforward / DT)
-      : v3();
-    this.prevTargetCom = targetCom;
-
+    const targetVel = p.prevTargetCom ? scale(sub(targetCom, p.prevTargetCom), pd.velocityFeedforward / DT) : v3();
+    p.prevTargetCom = targetCom;
     const wp = 2 * PI * pd.posFrequency;
     const kp = wp * wp;
     const kd = 2 * pd.posDampingRatio * wp;
-    const lin = body.linvel();
-    let force = scale(add(scale(sub(targetCom, com), kp), scale(sub(targetVel, lin), kd)), mass);
-    force.y -= mass * t.physics.gravity * pd.gravityComp;
+    let force = scale(add(scale(sub(targetCom, com), kp), scale(sub(targetVel, body.linvel()), kd)), mass);
+    force = { x: force.x, y: force.y - mass * t.physics.gravity * pd.gravityComp, z: force.z };
     force = clampLen(force, pd.maxForce);
 
-    // --- angular PD
-    const rot = body.rotation();
-    let qe = qMul(targetRot, qConj(rot));
+    // angular PD
+    let qe = qMul(targetRot, qConj(body.rotation()));
     if (qe.w < 0) qe = { x: -qe.x, y: -qe.y, z: -qe.z, w: -qe.w };
     const rotErr = v3(2 * qe.x, 2 * qe.y, 2 * qe.z);
     let targetAngVel = v3();
-    if (this.prevTargetRot) {
-      let qd = qMul(targetRot, qConj(this.prevTargetRot));
+    if (p.prevTargetRot) {
+      let qd = qMul(targetRot, qConj(p.prevTargetRot));
       if (qd.w < 0) qd = { x: -qd.x, y: -qd.y, z: -qd.z, w: -qd.w };
       targetAngVel = scale(v3(qd.x, qd.y, qd.z), (2 * pd.velocityFeedforward) / DT);
     }
-    this.prevTargetRot = targetRot;
+    p.prevTargetRot = targetRot;
     const wr = 2 * PI * pd.rotFrequency;
-    const kpr = wr * wr;
-    const kdr = 2 * pd.rotDampingRatio * wr;
-    const angAcc = add(scale(rotErr, kpr), scale(sub(targetAngVel, body.angvel()), kdr));
+    const angAcc = add(scale(rotErr, wr * wr), scale(sub(targetAngVel, body.angvel()), 2 * pd.rotDampingRatio * wr));
     const I = body.effectiveAngularInertia();
     let torque = v3(
       I.m11 * angAcc.x + I.m12 * angAcc.y + I.m13 * angAcc.z,
@@ -434,38 +710,229 @@ export class Sim {
     );
     torque = clampLen(torque, pd.maxTorque);
 
-    body.setLinearDamping(t.sword.linearDamping);
-    body.setAngularDamping(t.sword.angularDamping);
     body.resetForces(true);
     body.resetTorques(true);
     body.addForce(force, true);
     body.addTorque(torque, true);
 
-    const d = this.debug;
+    const d = this.debug[p.slot]!;
     d.targetPos = targetPos;
     d.targetRot = targetRot;
-    d.aimU = this.aimU;
-    d.aimV = this.aimV;
+    d.aimU = p.aimU;
+    d.aimV = p.aimV;
     d.forceUsed = len(force) / Math.max(1e-6, pd.maxForce);
     d.torqueUsed = len(torque) / Math.max(1e-6, pd.maxTorque);
   }
 
+  // ------------------------------------------------------------ blade contacts
+
+  /** World-space contact points between the blade and another collider (penetrating or touching). */
+  private bladeContacts(blade: RAPIER.Collider, other: RAPIER.Collider): V3[] {
+    const pts: V3[] = [];
+    this.world.contactPair(blade, other, (m, flipped) => {
+      for (let i = 0; i < m.numContacts(); i++) {
+        if (m.contactDist(i) > 0.01) continue;
+        const lp = flipped ? m.localContactPoint2(i) : m.localContactPoint1(i);
+        if (!lp) continue;
+        const bt = blade.translation(), br = blade.rotation();
+        pts.push(add({ x: bt.x, y: bt.y, z: bt.z }, qRotate(br, lp)));
+      }
+    });
+    return pts;
+  }
+
+  private static velAt(pre: PreStep, pt: V3): V3 {
+    return add(pre.lin, cross(pre.ang, sub(pt, pre.com)));
+  }
+
+  private processCuts(pre: (PreStep | null)[]): void {
+    const c = this.tuning.cutting;
+    for (const p of this.s.players) {
+      const ps = pre[p.slot];
+      if (!p.active || !p.alive || !ps) continue;
+      const se = this.byId.get(p.swordEnt)!;
+      const blade = this.world.getCollider(se.colliders[2]!);
+      const swordBody = this.body(se);
+      const sr = swordBody.rotation();
+      const axis = qRotate(sr, v3(0, 1, 0));
+      const flat = qRotate(sr, v3(1, 0, 0));
+
+      // candidates in stable (entity id) order
+      const cands: EntityState[] = [];
+      this.world.contactPairsWith(blade, (other) => {
+        const parent = other.parent();
+        const e = parent ? this.byBody.get(parent.handle) : undefined;
+        if (e && e.kind === 'prop' && e.cuttable && e.mesh && !cands.includes(e)) cands.push(e);
+      });
+      cands.sort((A, B) => A.id - B.id);
+
+      let cuts = 0;
+      for (const e of cands) {
+        if (cuts >= 3 || this.s.entities.length + 2 > c.maxEntities) break;
+        const targetBody = this.body(e);
+        const pts = this.bladeContacts(blade, this.world.getCollider(e.colliders[0]!));
+        if (pts.length === 0) continue;
+        const pt = pts[0]!;
+        const tv = targetBody.velocityAtPoint(pt);
+        const rel = sub(Sim.velAt(ps, pt), { x: tv.x, y: tv.y, z: tv.z });
+        const speed = len(rel);
+        if (speed < c.cutSpeedThreshold) continue;
+        const dir = scale(rel, 1 / speed);
+        if (Math.abs(dot(dir, flat)) > c.edgeTolerance) continue; // flat of the blade: just a slap
+        const n = cross(axis, dir);
+        if (len(n) < 1e-3) continue; // stabbing along the blade
+        if (this.cutEntity(e, { point: pt, normal: norm(n) }, rel)) {
+          cuts++;
+          p.lastCut = { point: pt, normal: norm(n) };
+        }
+      }
+      if (cuts > 0) {
+        // the blade keeps going through what it cut
+        const k = 1 - c.cutDrag;
+        swordBody.setLinvel(scale(ps.lin, k), true);
+        swordBody.setAngvel(scale(ps.ang, k), true);
+      }
+    }
+  }
+
+  /** Slice a mesh prop by a world-space plane. Returns false if the cut was rejected. */
+  private cutEntity(e: EntityState, plane: Plane, bladeVel: V3): boolean {
+    const c = this.tuning.cutting;
+    const body = this.body(e);
+    const tp = body.translation(), tr = body.rotation();
+    const tPos = { x: tp.x, y: tp.y, z: tp.z };
+    const tRot = { x: tr.x, y: tr.y, z: tr.z, w: tr.w };
+    const inv = qConj(tRot);
+    const local: Plane = { point: qRotate(inv, sub(plane.point, tPos)), normal: qRotate(inv, plane.normal) };
+    const halves = sliceConvexMesh(e.mesh!, local);
+    if (!halves) return false;
+    if (meshVolume(halves.front) < c.minPieceVolume || meshVolume(halves.back) < c.minPieceVolume) return false;
+
+    const wasFixed = body.isFixed();
+    const minWorldY = (m: MeshData): number => {
+      let lo = Infinity;
+      for (let i = 0; i < m.positions.length; i += 3) {
+        const y = tPos.y + qRotate(tRot, v3(m.positions[i]!, m.positions[i + 1]!, m.positions[i + 2]!)).y;
+        if (y < lo) lo = y;
+      }
+      return lo;
+    };
+    const frontRooted = wasFixed && minWorldY(halves.front) < minWorldY(halves.back);
+    const lin = body.linvel(), ang = body.angvel();
+    const role = e.parts[0]?.role ?? 'box';
+
+    const made: EntityState[] = [];
+    for (const [half, sign, rooted] of [[halves.front, 1, frontRooted], [halves.back, -1, wasFixed && !frontRooted]] as const) {
+      const centre = meshCentroid(half);
+      const mesh = translateMesh(half, centre);
+      const pos = add(tPos, qRotate(tRot, centre));
+      const piece = this.meshProp(mesh, pos, tRot, rooted, role, e.density, rooted ? e.stalk : -1, rooted ? e.seg : -1);
+      if (!piece) {
+        for (const m of made) this.removeEntity(m);
+        return false;
+      }
+      made.push(piece);
+      if (!rooted) {
+        const pb = this.body(piece);
+        const base = wasFixed ? v3() : add({ x: lin.x, y: lin.y, z: lin.z }, cross({ x: ang.x, y: ang.y, z: ang.z }, sub(pos, tPos)));
+        const v = add(add(base, scale(plane.normal, sign * c.separation)), scale(bladeVel, 0.1));
+        pb.setLinvel(v, true);
+        pb.setAngvel({ x: ang.x, y: ang.y, z: ang.z }, true);
+      }
+    }
+
+    // segments above a cut rooted stalk lose their support
+    if (wasFixed && e.stalk >= 0) {
+      for (const o of this.s.entities) {
+        if (o.stalk === e.stalk && o.seg > e.seg) {
+          const ob = this.body(o);
+          if (ob.isFixed()) ob.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+          o.stalk = -1;
+        }
+      }
+    }
+    this.removeEntity(e);
+    return true;
+  }
+
+  private processKills(pre: (PreStep | null)[]): void {
+    const killSpeed = this.tuning.combat.killSpeed;
+    const respawn = Math.max(1, Math.round(this.tuning.combat.respawnSeconds * TICK_RATE));
+    const victims: { v: PlayerState; a: PlayerState }[] = [];
+    for (const a of this.s.players) {
+      const ps = pre[a.slot];
+      if (!a.active || !a.alive || !ps) continue;
+      const blade = this.world.getCollider(this.byId.get(a.swordEnt)!.colliders[2]!);
+      for (const v of this.s.players) {
+        if (v === a || !v.active || !v.alive || victims.some((x) => x.v === v)) continue;
+        const cap = this.world.getCollider(this.byId.get(v.bodyEnt)!.colliders[0]!);
+        const pts = this.bladeContacts(blade, cap);
+        if (pts.some((pt) => len(Sim.velAt(ps, pt)) >= killSpeed)) victims.push({ v, a });
+      }
+    }
+    // apply after detection so simultaneous hits (trades) both count
+    for (const { v, a } of victims) {
+      v.alive = false;
+      v.respawnTicks = respawn;
+      v.deaths++;
+      v.lastKiller = a.slot;
+      a.kills++;
+    }
+  }
+
+  private processRespawns(): void {
+    for (const p of this.s.players) {
+      if (!p.active || p.alive) continue;
+      if (--p.respawnTicks > 0) continue;
+      const sp = SPAWNS[p.slot]!;
+      const t = this.tuning;
+      p.alive = true;
+      p.yaw = sp.yaw;
+      p.vy = 0;
+      p.aimU = 0;
+      p.aimV = 0;
+      p.edge = v3(0, -1, 0);
+      p.prevHand = null;
+      p.prevTargetCom = null;
+      p.prevTargetRot = null;
+      const body = this.body(this.byId.get(p.bodyEnt)!);
+      const pos = { x: sp.x, y: t.player.halfHeight + t.player.radius + 0.02, z: sp.z };
+      body.setTranslation(pos, true);
+      body.setRotation(yawQuat(p.yaw), true);
+      body.setNextKinematicTranslation(pos);
+      body.setNextKinematicRotation(yawQuat(p.yaw));
+      const target = this.swordTarget(p, false);
+      const sword = this.body(this.byId.get(p.swordEnt)!);
+      sword.setTranslation(target.pos, true);
+      sword.setRotation(target.rot, true);
+      sword.setLinvel(v3(), true);
+      sword.setAngvel(v3(), true);
+    }
+  }
+
   private syncEntities(): void {
-    for (const e of this.ents) {
-      const p = e.body.translation();
-      const r = e.body.rotation();
+    for (const e of this.s.entities) {
+      const b = this.body(e);
+      const p = b.translation();
+      const r = b.rotation();
       e.pos = { x: p.x, y: p.y, z: p.z };
       e.rot = { x: r.x, y: r.y, z: r.z, w: r.w };
     }
-    const sb = this.sword.body;
-    const tip = add(this.sword.pos, qRotate(this.sword.rot, this.tipLocal()));
-    const tv = sb.velocityAtPoint(tip);
-    this.debug.tipPos = tip;
-    this.debug.tipVel = { x: tv.x, y: tv.y, z: tv.z };
-    this.debug.tipSpeed = len(this.debug.tipVel);
+    const tipL = this.tipLocal();
+    for (const p of this.s.players) {
+      const d = this.debug[p.slot]!;
+      d.lastCutPlane = p.lastCut;
+      if (!p.active) continue;
+      const se = this.byId.get(p.swordEnt)!;
+      const tip = add(se.pos, qRotate(se.rot, tipL));
+      const tv = this.body(se).velocityAtPoint(tip);
+      d.tipPos = tip;
+      d.tipVel = { x: tv.x, y: tv.y, z: tv.z };
+      d.tipSpeed = len(d.tipVel);
+    }
   }
 
-  // ------------------------------------------------------------ debug / determinism
+  // ------------------------------------------------------------ debug
 
   /** Rapier debug wireframe buffers (line segment pairs, RGBA colours). */
   debugLines(): { vertices: Float32Array; colors: Float32Array } {
@@ -473,22 +940,8 @@ export class Sim {
     return { vertices: b.vertices, colors: b.colors };
   }
 
-  /** FNV-1a hash of the full physics snapshot + sim state. Equal on every machine if deterministic. */
   stateHash(): string {
-    const bytes = this.world.takeSnapshot();
-    let h = 0x811c9dc5;
-    for (let i = 0; i < bytes.length; i++) {
-      h ^= bytes[i]!;
-      h = Math.imul(h, 0x01000193);
-    }
-    const extra = [this.tick, this.yaw, this.vy, this.aimU, this.aimV, this.rng.state];
-    const f = new Float64Array(extra);
-    const u8 = new Uint8Array(f.buffer);
-    for (let i = 0; i < u8.length; i++) {
-      h ^= u8[i]!;
-      h = Math.imul(h, 0x01000193);
-    }
-    return (h >>> 0).toString(16).padStart(8, '0');
+    return Sim.hashState(this.saveState());
   }
 
   dispose(): void {
@@ -496,7 +949,19 @@ export class Sim {
   }
 }
 
-function colliderFor(s: ShapeDesc): RAPIER.ColliderDesc {
+function copyJs(js: JsState): JsState {
+  return {
+    tick: js.tick,
+    nextId: js.nextId,
+    nextStalk: js.nextStalk,
+    rng: js.rng,
+    // nested objects inside entities/players are never mutated in place, so shallow copies suffice
+    entities: js.entities.map((e) => ({ ...e })),
+    players: js.players.map((p) => ({ ...p })),
+  };
+}
+
+function colliderFor(s: ShapeDesc): RAPIER.ColliderDesc | null {
   switch (s.type) {
     case 'box':
       return RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz);
@@ -504,5 +969,7 @@ function colliderFor(s: ShapeDesc): RAPIER.ColliderDesc {
       return RAPIER.ColliderDesc.cylinder(s.halfHeight, s.radius);
     case 'capsule':
       return RAPIER.ColliderDesc.capsule(s.halfHeight, s.radius);
+    case 'mesh':
+      return RAPIER.ColliderDesc.convexHull(s.mesh.positions);
   }
 }

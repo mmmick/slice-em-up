@@ -1,8 +1,14 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "types": []
   },
-  "include": ["src/sim", "src/tuning.json"]
+  "include": [
+    "src/sim",
+    "src/net",
+    "src/tuning.json"
+  ]
 }

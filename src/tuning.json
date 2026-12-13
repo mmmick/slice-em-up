@@ -49,8 +49,26 @@
   },
   "props": {
     "boxSize": 0.5,
-    "boxMass": 8,
-    "cutSpeedThreshold": 6
+    "boxMass": 8
+  },
+  "bamboo": {
+    "stalksPerGrove": 4,
+    "segments": 4,
+    "segmentLength": 0.6,
+    "radius": 0.045,
+    "density": 400
+  },
+  "cutting": {
+    "cutSpeedThreshold": 6,
+    "edgeTolerance": 0.75,
+    "minPieceVolume": 0.00002,
+    "cutDrag": 0.15,
+    "separation": 0.4,
+    "maxEntities": 400
+  },
+  "combat": {
+    "killSpeed": 5,
+    "respawnSeconds": 3
   },
   "camera": {
     "distance": 2.4,

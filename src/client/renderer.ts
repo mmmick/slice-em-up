@@ -5,33 +5,36 @@ const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
   post: 0x8a6a48,
   box: 0xc8873a,
+  bamboo: 0x6f9a3a,
   player: 0x5b7bb3,
   grip: 0x2b2018,
   guard: 0xb8963c,
   blade: 0xd6dde6,
 };
+const CUT_FACE: Partial<Record<PartRole, number>> = { bamboo: 0xe8dca0, box: 0xf0c890 };
+export const SLOT_COLORS = [0x5b7bb3, 0xc0504d, 0x5fa55a, 0xd8b84a];
+export const SLOT_CSS = ['#7fa3e0', '#e07a76', '#86cf80', '#f0d470'];
 
 interface Tracked {
   obj: THREE.Object3D;
-  shapeVersion: number;
+  parts: readonly ShapePart[];
   prevP: THREE.Vector3;
   prevQ: THREE.Quaternion;
   curP: THREE.Vector3;
   curQ: THREE.Quaternion;
 }
 
-/** Draws sim entities, interpolating between the last two sim ticks. Never writes to the sim. */
+/** Draws sim entities, interpolating between the last two captured sim states. Never writes to the sim. */
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private readonly sun: THREE.DirectionalLight;
   private tracked = new Map<number, Tracked>();
-  private playerId = -1;
+  private followId = -1;
+  private localSlot = 0;
 
-  // reusable temporaries
   private readonly tmpP = new THREE.Vector3();
-  private readonly tmpQ = new THREE.Quaternion();
   private readonly playerP = new THREE.Vector3();
   private readonly playerQ = new THREE.Quaternion();
 
@@ -49,7 +52,6 @@ export class Renderer {
 
     this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x4a4a3a, 1.2));
     this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    this.sun.position.set(6, 12, 4);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
@@ -72,27 +74,32 @@ export class Renderer {
     return this.renderer.domElement;
   }
 
-  /** Drop all meshes (scene reset). */
+  /** Which player slot is "me" (see-through body, camera follow). -1 = spectator. */
+  setLocalSlot(slot: number): void {
+    if (slot === this.localSlot) return;
+    this.localSlot = slot;
+    this.clear(); // rebuild materials (transparency) next capture
+  }
+
   clear(): void {
     for (const t of this.tracked.values()) this.disposeObj(t.obj);
     this.tracked.clear();
   }
 
-  /** Call after every sim tick: shift current -> previous, read new current. */
+  /** Shift current -> previous and read the sim's current entity transforms. */
   capture(sim: Sim): void {
-    this.playerId = sim.playerId;
+    const follow = sim.playerEntityId(this.localSlot >= 0 ? this.localSlot : 0);
+    this.followId = follow >= 0 ? follow : sim.playerEntityId(sim.players.findIndex((p) => p.active));
     const seen = new Set<number>();
     for (const e of sim.entities) {
       seen.add(e.id);
       let t = this.tracked.get(e.id);
-      if (!t || t.shapeVersion !== e.shapeVersion) {
+      if (!t || t.parts !== e.parts) {
         if (t) this.disposeObj(t.obj);
         const obj = this.buildObject(e);
         const p = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
         const q = new THREE.Quaternion(e.rot.x, e.rot.y, e.rot.z, e.rot.w);
-        const prevP = t ? t.curP.clone() : p.clone();
-        const prevQ = t ? t.curQ.clone() : q.clone();
-        t = { obj, shapeVersion: e.shapeVersion, prevP, prevQ, curP: p, curQ: q };
+        t = { obj, parts: e.parts, prevP: t ? t.curP.clone() : p.clone(), prevQ: t ? t.curQ.clone() : q.clone(), curP: p, curQ: q };
         this.tracked.set(e.id, t);
         this.scene.add(obj);
         continue;
@@ -110,71 +117,68 @@ export class Renderer {
     }
   }
 
-  /** Interpolated transform of an entity (alpha in [0,1] between prev and current tick). */
-  interpolated(id: number, alpha: number, outP: THREE.Vector3, outQ: THREE.Quaternion): boolean {
-    const t = this.tracked.get(id);
-    if (!t) return false;
-    outP.lerpVectors(t.prevP, t.curP, alpha);
-    outQ.slerpQuaternions(t.prevQ, t.curQ, alpha);
-    return true;
-  }
-
   render(alpha: number, tuning: Tuning): void {
+    const a = Math.min(1, Math.max(0, alpha));
     for (const t of this.tracked.values()) {
-      t.obj.position.lerpVectors(t.prevP, t.curP, alpha);
-      t.obj.quaternion.slerpQuaternions(t.prevQ, t.curQ, alpha);
+      t.obj.position.lerpVectors(t.prevP, t.curP, a);
+      t.obj.quaternion.slerpQuaternions(t.prevQ, t.curQ, a);
     }
-    this.updateCamera(alpha, tuning);
+    this.updateCamera(a, tuning);
     this.renderer.render(this.scene, this.camera);
   }
 
   private updateCamera(alpha: number, tuning: Tuning): void {
-    if (!this.interpolated(this.playerId, alpha, this.playerP, this.playerQ)) return;
+    const t = this.tracked.get(this.followId);
+    if (!t) return;
+    this.playerP.lerpVectors(t.prevP, t.curP, alpha);
+    this.playerQ.slerpQuaternions(t.prevQ, t.curQ, alpha);
     const c = tuning.camera;
     const fwd = this.tmpP.set(0, 0, 1).applyQuaternion(this.playerQ);
     fwd.y = 0;
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, 1); // lying down
     fwd.normalize();
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
     const p = this.playerP;
-    this.camera.position
-      .copy(p)
-      .addScaledVector(fwd, -c.distance)
-      .addScaledVector(right, c.shoulderOffset)
-      .add(new THREE.Vector3(0, c.height, 0));
-    const look = new THREE.Vector3()
-      .copy(p)
-      .addScaledVector(fwd, c.lookAhead)
-      .addScaledVector(right, c.shoulderOffset * 0.5)
-      .add(new THREE.Vector3(0, c.lookHeight, 0));
+    this.camera.position.copy(p).addScaledVector(fwd, -c.distance).addScaledVector(right, c.shoulderOffset);
+    this.camera.position.y = p.y + c.height;
+    const look = new THREE.Vector3().copy(p).addScaledVector(fwd, c.lookAhead).addScaledVector(right, c.shoulderOffset * 0.5);
+    look.y = p.y + c.lookHeight;
     this.camera.lookAt(look);
     if (this.camera.fov !== c.fov) {
       this.camera.fov = c.fov;
       this.camera.updateProjectionMatrix();
     }
-    // keep the shadow frustum around the player
-    this.sun.position.set(p.x + 6, p.y + 12, p.z + 4);
-    this.sun.target.position.copy(p);
+    this.sun.position.set(p.x + 6, 12, p.z + 4);
+    this.sun.target.position.set(p.x, 0, p.z);
   }
 
   private buildObject(e: EntityView): THREE.Object3D {
     const group = new THREE.Group();
     group.name = `${e.kind}#${e.id}`;
-    for (const part of e.parts) group.add(this.buildPart(part));
+    const isMe = e.slot >= 0 && e.slot === this.localSlot;
+    for (const part of e.parts) group.add(this.buildPart(part, e.slot, isMe && e.kind === 'player'));
     if (e.kind === 'player') {
-      // facing marker so you can see which way the capsule points
-      const nose = new THREE.Mesh(
-        new THREE.BoxGeometry(0.12, 0.08, 0.18),
-        new THREE.MeshStandardMaterial({ color: 0x223355 }),
-      );
+      const nose = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.18), new THREE.MeshStandardMaterial({ color: 0x223355 }));
       nose.position.set(0, 0.45, 0.28);
       group.add(nose);
     }
     return group;
   }
 
-  private buildPart(part: ShapePart): THREE.Mesh {
+  private buildPart(part: ShapePart, slot: number, seeThrough: boolean): THREE.Mesh {
     const s = part.shape;
+    let color = ROLE_COLOR[part.role];
+    if (slot >= 0 && (part.role === 'player' || part.role === 'grip')) color = SLOT_COLORS[slot] ?? color;
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: part.role === 'blade' ? 0.25 : 0.8,
+      metalness: part.role === 'blade' || part.role === 'guard' ? 0.7 : 0,
+      transparent: seeThrough,
+      opacity: seeThrough ? 0.45 : 1,
+      depthWrite: !seeThrough,
+    });
     let geo: THREE.BufferGeometry;
+    let material: THREE.Material | THREE.Material[] = mat;
     switch (s.type) {
       case 'box':
         geo = new THREE.BoxGeometry(s.hx * 2, s.hy * 2, s.hz * 2);
@@ -185,18 +189,27 @@ export class Renderer {
       case 'capsule':
         geo = new THREE.CapsuleGeometry(s.radius, s.halfHeight * 2, 6, 16);
         break;
+      case 'mesh': {
+        // flat-shaded non-indexed geometry; group 0 = outer skin, group 1 = cut faces
+        const { positions, indices, capStart } = s.mesh;
+        const flat = new Float32Array(indices.length * 3);
+        for (let i = 0; i < indices.length; i++) {
+          const v = indices[i]! * 3;
+          flat[i * 3] = positions[v]!;
+          flat[i * 3 + 1] = positions[v + 1]!;
+          flat[i * 3 + 2] = positions[v + 2]!;
+        }
+        geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(flat, 3));
+        geo.computeVertexNormals();
+        geo.addGroup(0, capStart, 0);
+        geo.addGroup(capStart, indices.length - capStart, 1);
+        const cut = new THREE.MeshStandardMaterial({ color: CUT_FACE[part.role] ?? 0xf0e0b0, roughness: 0.9 });
+        material = [mat, cut];
+        break;
+      }
     }
-    const isPlayer = part.role === 'player';
-    const mat = new THREE.MeshStandardMaterial({
-      color: ROLE_COLOR[part.role],
-      roughness: part.role === 'blade' ? 0.25 : 0.8,
-      metalness: part.role === 'blade' || part.role === 'guard' ? 0.7 : 0,
-      // see-through body so it never hides the sword
-      transparent: isPlayer,
-      opacity: isPlayer ? 0.45 : 1,
-      depthWrite: !isPlayer,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, material);
     mesh.position.set(part.offset.x, part.offset.y, part.offset.z);
     mesh.castShadow = part.role !== 'ground';
     mesh.receiveShadow = true;
@@ -208,7 +221,8 @@ export class Renderer {
     obj.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
-        (o.material as THREE.Material).dispose();
+        const m = o.material as THREE.Material | THREE.Material[];
+        for (const x of Array.isArray(m) ? m : [m]) x.dispose();
       }
     });
   }

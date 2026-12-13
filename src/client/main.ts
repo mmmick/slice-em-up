@@ -1,13 +1,14 @@
-import { DT, MOUSE_FIXED, Sim, initPhysics } from '../sim';
+import { MOUSE_FIXED, initPhysics, type InputFrame, type Sim } from '../sim';
+import { NetSession, type Role } from '../net/session';
 import { DebugOverlay } from './debugOverlay';
 import { DebugPanel } from './debugPanel';
 import { InputGatherer } from './input';
-import { Renderer } from './renderer';
+import { Renderer, SLOT_CSS } from './renderer';
+import { TrysteroTransport, newRoomCode } from './transport';
 import { onTuningReloaded, tuning } from './tuning';
 
-const MAX_FRAME = 0.25; // s, avoid spiral of death after tab switch
-const MAX_TICKS_PER_FRAME = 8;
 const SEED = 1;
+const DT_MS = 1000 / 60;
 const DEMO = new URLSearchParams(location.search).has('demo');
 
 const $ = (id: string): HTMLElement => {
@@ -15,6 +16,11 @@ const $ = (id: string): HTMLElement => {
   if (!el) throw new Error(`#${id} missing`);
   return el;
 };
+
+function roomFromHash(): string | null {
+  const m = /room=([a-z0-9]{4,16})/i.exec(location.hash);
+  return m ? m[1]!.toLowerCase() : null;
+}
 
 async function main(): Promise<void> {
   await initPhysics();
@@ -24,24 +30,92 @@ async function main(): Promise<void> {
   const input = new InputGatherer(renderer.canvas);
   const hud = $('hud');
   const stats = $('stats');
+  const netEl = $('net');
+  const scoreEl = $('score');
+  const banner = $('banner');
   const clickToPlay = $('clickToPlay');
 
-  let sim = new Sim(tuning, SEED);
-  renderer.capture(sim);
+  let session!: NetSession;
+  let transport: TrysteroTransport | null = null;
+  let roomCode: string | null = null;
+  let lastSim: Sim | null = null;
+  let endedAt = 0;
 
-  const reset = (): void => {
-    sim.dispose();
-    sim = new Sim(tuning, SEED);
+  const start = (role: Role, code: string | null): void => {
+    session?.dispose();
+    transport?.leave();
+    transport = null;
+    roomCode = code;
+    if (role !== 'solo' && code) transport = new TrysteroTransport(code);
+    session = new NetSession(role, tuning, transport, { seed: SEED });
+    lastSim = null;
+    endedAt = 0;
     renderer.clear();
-    renderer.capture(sim);
+    panel.setLocked(role === 'guest');
+    renderNetUi();
   };
 
-  const panel = new DebugPanel($('pane'), tuning, { reset });
-  if (import.meta.env.DEV) {
-    // console access for debugging: __game.sim.debug, __game.tuning
-    (window as unknown as { __game: unknown }).__game = { get sim() { return sim; }, tuning, overlay };
+  const goSolo = (): void => {
+    history.replaceState(null, '', location.pathname + location.search);
+    start('solo', null);
+  };
+
+  let tuneTimer = 0;
+  const panel = new DebugPanel($('pane'), tuning, {
+    reset: () => {
+      if (session.role === 'solo') start('solo', null);
+    },
+    changed: () => {
+      // host: push new values to guests (debounced: sliders fire continuously)
+      clearTimeout(tuneTimer);
+      tuneTimer = window.setTimeout(() => session.tuningChanged(), 400);
+    },
+  });
+  onTuningReloaded(() => {
+    panel.refresh();
+    session.tuningChanged();
+  });
+
+  // ---- lobby UI (tiny; menus are out of scope)
+  function renderNetUi(): void {
+    netEl.replaceChildren();
+    const btn = (label: string, fn: () => void, secondary = false): void => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      if (secondary) b.className = 'secondary';
+      b.onclick = (e) => {
+        e.stopPropagation();
+        fn();
+      };
+      netEl.append(b);
+    };
+    const text = (s: string): void => {
+      const span = document.createElement('span');
+      span.textContent = s;
+      netEl.append(span);
+    };
+    if (session.role === 'solo') {
+      text('Solo');
+      btn('Host online match', () => {
+        const code = newRoomCode();
+        history.replaceState(null, '', `#room=${code}&host`);
+        start('host', code);
+      });
+      return;
+    }
+    const link = `${location.origin}${location.pathname}#room=${roomCode}`;
+    text(session.role === 'host' ? 'Hosting' : 'Room');
+    const inp = document.createElement('input');
+    inp.readOnly = true;
+    inp.value = link;
+    inp.onclick = (e) => {
+      e.stopPropagation();
+      inp.select();
+    };
+    netEl.append(inp);
+    btn('Copy invite', () => void navigator.clipboard.writeText(link));
+    btn('Leave', goSolo, true);
   }
-  onTuningReloaded(() => panel.refresh());
 
   input.onKey = (code) => {
     switch (code) {
@@ -56,7 +130,7 @@ async function main(): Promise<void> {
         overlay.toggleSword();
         break;
       case 'KeyR':
-        reset();
+        if (session.role === 'solo') start('solo', null);
         break;
     }
   };
@@ -71,55 +145,131 @@ async function main(): Promise<void> {
   hud.textContent = [
     'mouse      swing sword (move target)',
     'RMB+mouse  turn      Q/E turn',
-    'WASD       move      R reset',
+    'WASD       move      R reset (solo)',
     'Tab tuning   F1 physics wires   F2 sword debug',
   ].join('\n');
 
-  // ---- fixed-step loop with interpolation
-  let acc = 0;
+  // ---- start: join a room from the URL, else solo
+  const urlRoom = roomFromHash();
+  start(urlRoom ? (location.hash.includes('host') ? 'host' : 'guest') : 'solo', urlRoom);
+
+  if (import.meta.env.DEV) {
+    (window as unknown as { __game: unknown }).__game = {
+      get session() { return session; },
+      get sim() { return session.sim; },
+      tuning,
+      overlay,
+    };
+  }
+
+  const getInput = (): InputFrame => {
+    const f = input.takeFrame();
+    if (DEMO && session.sim) {
+      const phase = Math.floor(session.sim.tick / 40) % 4;
+      const dir = [[1, 1], [-1, 0], [1, -1], [-1, 0]][phase]!;
+      f.aimDX += dir[0]! * 9 * MOUSE_FIXED;
+      f.aimDY += dir[1]! * 9 * MOUSE_FIXED;
+    }
+    return f;
+  };
+
+  // ---- frame loop: the session runs fixed 60 Hz ticks (with rollback); we interpolate
   let last = performance.now();
   let fpsT = 0, fpsN = 0, fps = 0;
+  let sinceTick = 0;
+
+  /** Advance the session by wall time. Returns ticks run. */
+  const pump = (now: number): number => {
+    const dtMs = Math.min(250, now - last);
+    last = now;
+    lastDt = dtMs;
+    return session.update(dtMs, now, getInput);
+  };
+  let lastDt = 0;
+
+  // Hidden tabs get no requestAnimationFrame and throttled main-thread timers. A worker timer
+  // keeps the simulation (and, for the host, the whole match) running while alt-tabbed.
+  const ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 8)'], { type: 'text/javascript' })));
+  ticker.onmessage = () => {
+    if (document.hidden) pump(performance.now());
+  };
 
   const frame = (now: number): void => {
-    let dt = (now - last) / 1000;
-    last = now;
-    if (dt > MAX_FRAME) dt = MAX_FRAME;
-    acc += dt;
+    const n = pump(now);
+    const dtMs = lastDt;
+    const sim = session.sim;
+    if (session.ended && !endedAt) endedAt = now;
+    if (endedAt && now - endedAt > 3000) goSolo();
 
-    let n = 0;
-    while (acc >= DT && n < MAX_TICKS_PER_FRAME) {
-      const frameInput = input.takeFrame();
-      if (DEMO) {
-        // ?demo: scripted diagonal slashes back and forth, for testing without a mouse
-        const phase = Math.floor(sim.tick / 40) % 4;
-        const dir = [[1, 1], [-1, 0], [1, -1], [-1, 0]][phase]!;
-        frameInput.aimDX += dir[0]! * 9 * MOUSE_FIXED;
-        frameInput.aimDY += dir[1]! * 9 * MOUSE_FIXED;
+    if (sim) {
+      renderer.setLocalSlot(session.localSlot);
+      if (sim !== lastSim) {
+        renderer.clear();
+        lastSim = sim;
       }
-      sim.step(frameInput);
-      renderer.capture(sim);
-      acc -= DT;
-      n++;
+      if (n > 0) {
+        renderer.capture(sim);
+        sinceTick = 0;
+      } else {
+        sinceTick += dtMs;
+      }
+      const slot = session.localSlot >= 0 ? session.localSlot : 0;
+      overlay.update(sim, slot, tuning.sword.gripLength / 2 + tuning.sword.bladeLength);
+      renderer.render(sinceTick / DT_MS, tuning);
+      drawHud(sim, now, dtMs);
+    } else {
+      stats.textContent = session.status;
     }
-    if (n === MAX_TICKS_PER_FRAME) acc = 0;
+    requestAnimationFrame(frame);
+  };
 
-    const alpha = acc / DT;
-    overlay.update(sim, tuning.sword.gripLength / 2 + tuning.sword.bladeLength);
-    renderer.render(alpha, tuning);
-
-    fpsT += dt; fpsN++;
-    if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
-    const d = sim.debug;
+  function drawHud(sim: Sim, now: number, dtMs: number): void {
+    fpsT += dtMs; fpsN++;
+    if (fpsT >= 500) { fps = (fpsN * 1000) / fpsT; fpsT = 0; fpsN = 0; }
+    const slot = session.localSlot;
+    const d = sim.debug[slot >= 0 ? slot : 0]!;
+    const st = session.stats();
     const bar = (x: number): string => '█'.repeat(Math.round(Math.min(1, x) * 10)).padEnd(10, '·');
-    stats.textContent =
+    let txt =
       `fps ${fps.toFixed(0)}  tick ${sim.tick}\n` +
-      `tip  ${d.tipSpeed.toFixed(1).padStart(5)} m/s ${d.tipSpeed >= tuning.props.cutSpeedThreshold ? 'CUT' : ''}\n` +
+      `tip  ${d.tipSpeed.toFixed(1).padStart(5)} m/s ${d.tipSpeed >= tuning.cutting.cutSpeedThreshold ? 'CUT' : ''}\n` +
       `force  ${bar(d.forceUsed)}\n` +
       `torque ${bar(d.torqueUsed)}\n` +
       `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}${input.lookMode ? '  [look]' : ''}`;
+    if (st.role !== 'solo') {
+      txt +=
+        `\n\n${st.role} · ${st.status}\n` +
+        `peers ${st.peers}  ping ${st.rttMs.toFixed(0)}ms\n` +
+        `rollback ${st.rollbackDepth}  lag ${st.confirmLag}${st.stalled ? ' STALL' : ''}  desync ${st.desyncs}` +
+        (transport?.error ? `\nnet error: ${transport.error}` : '');
+    }
+    stats.textContent = txt;
 
-    requestAnimationFrame(frame);
-  };
+    scoreEl.replaceChildren();
+    const active = sim.players.filter((p) => p.active);
+    if (active.length > 1 || st.role !== 'solo') {
+      for (const p of active) {
+        const s = document.createElement('span');
+        s.style.color = SLOT_CSS[p.slot]!;
+        s.textContent = `${p.slot === slot ? '▶' : ''}P${p.slot + 1} ${p.kills}/${p.deaths}`;
+        scoreEl.append(s);
+      }
+    }
+
+    const me = slot >= 0 ? sim.players[slot] : undefined;
+    if (session.ended) {
+      banner.style.display = 'block';
+      banner.innerHTML = `${session.status}<small>back to solo…</small>`;
+    } else if (me && me.active && !me.alive) {
+      banner.style.display = 'block';
+      const by = me.lastKiller >= 0 ? `cut down by P${me.lastKiller + 1}` : '';
+      banner.innerHTML = `YOU DIED<small>${by} · respawn in ${(me.respawnTicks / 60).toFixed(1)}s</small>`;
+    } else {
+      banner.style.display = 'none';
+    }
+    void now;
+  }
+
   requestAnimationFrame(frame);
 }
 

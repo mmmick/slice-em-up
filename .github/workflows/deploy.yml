@@ -24,7 +24,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run headless -- 300
+      - run: npm run headless -- 600
+      - run: npm run nettest -- 16
       - run: npm run build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

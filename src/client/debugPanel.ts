@@ -50,7 +50,22 @@ const RANGES: Record<string, Range> = {
 
   'props.boxSize': [0.1, 2],
   'props.boxMass': [0.5, 100],
-  'props.cutSpeedThreshold': [0, 30],
+
+  'bamboo.stalksPerGrove': [1, 12, 1],
+  'bamboo.segments': [1, 8, 1],
+  'bamboo.segmentLength': [0.2, 1.5],
+  'bamboo.radius': [0.015, 0.15, 0.001],
+  'bamboo.density': [50, 1500, 1],
+
+  'cutting.cutSpeedThreshold': [0, 30],
+  'cutting.edgeTolerance': [0, 1],
+  'cutting.minPieceVolume': [0.000001, 0.001, 0.000001],
+  'cutting.cutDrag': [0, 1],
+  'cutting.separation': [0, 5],
+  'cutting.maxEntities': [50, 1500, 1],
+
+  'combat.killSpeed': [0, 30],
+  'combat.respawnSeconds': [0.5, 10],
 
   'camera.distance': [0.5, 10],
   'camera.height': [-1, 5],
@@ -68,6 +83,8 @@ function autoRange(v: number): Range {
 
 export interface PanelActions {
   reset: () => void;
+  /** any slider moved (debounced by the caller if needed) */
+  changed: () => void;
 }
 
 export class DebugPanel {
@@ -95,7 +112,14 @@ export class DebugPanel {
       void navigator.clipboard.writeText(JSON.stringify(this.tuning, null, 2));
       this.flash('copied to clipboard');
     });
-    actionsFolder.addButton({ title: 'Reset scene (R)' }).on('click', actions.reset);
+    actionsFolder.addButton({ title: 'Reset scene (R, solo only)' }).on('click', actions.reset);
+    this.pane.on('change', () => actions.changed());
+  }
+
+  /** Guests can't change the shared simulation; the host's values are used. */
+  setLocked(locked: boolean): void {
+    this.pane.disabled = locked;
+    this.pane.title = locked ? 'Tuning (host controls the match)' : 'Tuning (Tab)';
   }
 
   get visible(): boolean {

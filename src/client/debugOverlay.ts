@@ -56,7 +56,7 @@ export class DebugOverlay {
     this.swordGroup.visible = this.swordOverlay;
   }
 
-  update(sim: Sim, bladeReach: number): void {
+  update(sim: Sim, slot: number, bladeReach: number): void {
     if (this.physicsLines) {
       const { vertices, colors } = sim.debugLines();
       const g = this.lines.geometry;
@@ -65,7 +65,8 @@ export class DebugOverlay {
       g.computeBoundingSphere();
     }
     if (this.swordOverlay) {
-      const d = sim.debug;
+      const d = sim.debug[slot];
+      if (!d) return;
       this.target.position.set(d.targetPos.x, d.targetPos.y, d.targetPos.z);
       this.targetAxis.position.copy(this.target.position);
       this.targetAxis.quaternion.set(d.targetRot.x, d.targetRot.y, d.targetRot.z, d.targetRot.w);

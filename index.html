@@ -24,6 +24,25 @@
         cursor: pointer; text-align: center;
       }
       #clickToPlay small { display: block; font-weight: 400; font-size: 14px; opacity: .8; margin-top: 8px; }
+      #net {
+        position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+        display: flex; gap: 8px; align-items: center; color: #eee;
+        font: 13px system-ui, sans-serif; background: rgba(20,22,28,.72); padding: 6px 10px; border-radius: 8px;
+      }
+      #net button {
+        font: inherit; color: #fff; background: #3d5a8c; border: 0; border-radius: 5px; padding: 4px 10px; cursor: pointer;
+      }
+      #net button.secondary { background: #555; }
+      #net input { font: 12px ui-monospace, monospace; width: 260px; background: #222; color: #ddd; border: 1px solid #444; padding: 3px 5px; }
+      #score {
+        position: fixed; top: 52px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px;
+        font: 600 14px ui-monospace, Consolas, monospace; text-shadow: 0 1px 2px #000; pointer-events: none;
+      }
+      #banner {
+        position: fixed; top: 38%; left: 0; right: 0; text-align: center; color: #ff5544;
+        font: 800 44px system-ui, sans-serif; text-shadow: 0 2px 8px #000; pointer-events: none; display: none;
+      }
+      #banner small { display: block; font-size: 18px; color: #eee; font-weight: 500; margin-top: 6px; }
       #pane { position: fixed; top: 8px; right: 8px; width: 320px; max-height: calc(100% - 16px); overflow-y: auto; }
     </style>
   </head>
@@ -33,6 +52,9 @@
     <div id="hud"></div>
     <div id="clickToPlay"><div>Click to grab the sword<small>Esc releases the mouse</small></div></div>
     <div id="pane"></div>
+    <div id="net"></div>
+    <div id="score"></div>
+    <div id="banner"></div>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>
