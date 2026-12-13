@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>slice em up</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d22; }
+      #app { position: fixed; inset: 0; }
+      canvas { display: block; }
+      #hud {
+        position: fixed; left: 12px; bottom: 12px; color: #e6e6e6;
+        font: 12px/1.45 ui-monospace, Consolas, monospace; pointer-events: none;
+        text-shadow: 0 1px 2px #000; white-space: pre;
+      }
+      #stats {
+        position: fixed; left: 12px; top: 12px; color: #9fe39f;
+        font: 12px/1.4 ui-monospace, Consolas, monospace; pointer-events: none;
+        text-shadow: 0 1px 2px #000; white-space: pre;
+      }
+      #clickToPlay {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        color: #fff; font: 600 22px system-ui, sans-serif; background: rgba(0,0,0,.35);
+        cursor: pointer; text-align: center;
+      }
+      #clickToPlay small { display: block; font-weight: 400; font-size: 14px; opacity: .8; margin-top: 8px; }
+      #pane { position: fixed; top: 8px; right: 8px; width: 320px; max-height: calc(100% - 16px); overflow-y: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="stats"></div>
+    <div id="hud"></div>
+    <div id="clickToPlay"><div>Click to grab the sword<small>Esc releases the mouse</small></div></div>
+    <div id="pane"></div>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>
