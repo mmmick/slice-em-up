@@ -41,6 +41,12 @@ export class Renderer {
   private prevYaw: number | null = null;
   private curYaw: number | null = null;
   private lastCamTime = performance.now();
+  /** camera pitch from vertical mouse in look mode (client only) */
+  private pitch = 0;
+
+  addPitch(rad: number): void {
+    this.pitch = Math.max(-0.5, Math.min(0.9, this.pitch + rad));
+  }
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -165,9 +171,9 @@ export class Renderer {
     this.camFollow.y += (this.playerP.y - this.camFollow.y) * ky;
     const p = this.camFollow;
     this.camera.position.copy(p).addScaledVector(fwd, -c.distance).addScaledVector(right, c.shoulderOffset);
-    this.camera.position.y = p.y + c.height;
+    this.camera.position.y = p.y + c.height + this.pitch * c.distance;
     const look = new THREE.Vector3().copy(p).addScaledVector(fwd, c.lookAhead).addScaledVector(right, c.shoulderOffset * 0.5);
-    look.y = p.y + c.lookHeight;
+    look.y = p.y + c.lookHeight - this.pitch * c.lookAhead * 0.5;
     this.camera.lookAt(look);
     if (this.camera.fov !== c.fov) {
       this.camera.fov = c.fov;

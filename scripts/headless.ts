@@ -13,7 +13,7 @@ const tuning = JSON.parse(readFileSync(tuningPath, 'utf8')) as Tuning;
 
 /** Input for tick t: turn left 90 degrees, walk toward the grove, then slash back and forth. */
 function scripted(t: number): InputFrame {
-  const f: InputFrame = { moveX: 0, moveZ: 0, turn: 0, aimDX: 0, aimDY: 0, lookDX: 0 };
+  const f: InputFrame = { moveX: 0, moveZ: 0, turn: 0, aimDX: 0, aimDY: 0, lookDX: 0, btn: 1, stance: 0 };
   if (t < 36) f.turn = -1;
   else if (t < 76) f.moveZ = 1;
   else {

@@ -77,6 +77,8 @@ function scriptedInput(rng: Rng, t: number): InputFrame {
     aimDX: Math.round((r.next() - 0.5) * 120 * MOUSE_FIXED),
     aimDY: Math.round((r.next() - 0.5) * 60 * MOUSE_FIXED),
     lookDX: 0,
+    btn: 1 | (r.next() < 0.1 ? 2 : 0) | (r.next() < 0.1 ? 4 : 0) | (r.next() < 0.05 ? 8 : 0),
+    stance: 1 + Math.floor(r.next() * 4),
   };
 }
 

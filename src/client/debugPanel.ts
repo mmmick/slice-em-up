@@ -16,12 +16,8 @@ const RANGES: Record<string, Range> = {
   'aim.sensitivity': [0.0005, 0.02, 0.0001],
   'aim.reachX': [0.1, 1.5],
   'aim.reachY': [0.1, 1.5],
-  'aim.reachZ': [0, 1.5],
   'aim.arcDepth': [0, 1],
-  'aim.shoulderX': [-0.5, 0.5],
   'aim.shoulderY': [-0.5, 1],
-  'aim.bladeUpBias': [-1, 2],
-  'aim.bladeForwardBias': [-1, 2],
   'aim.edgeTurnRate': [0, 1],
   'aim.edgeMinSpeed': [0, 5],
   'aim.returnToCenter': [0, 10],
@@ -75,6 +71,40 @@ const RANGES: Record<string, Range> = {
   'body.getUpBoost': [0, 10],
   'cutting.minLimbFraction': [0.01, 0.45],
 
+  'moves.idleReturn': [0, 10],
+  'moves.sprintMul': [1, 3],
+  'moves.jumpSpeed': [0, 10],
+  'moves.jumpCooldown': [0, 3],
+  'moves.airSeconds': [0, 1.5],
+  'moves.airControl': [0, 1],
+  'moves.slideMinSpeed': [0, 8],
+  'moves.slideBoost': [0, 8],
+  'moves.slideSeconds': [0.1, 3],
+  'moves.slideHeight': [0.2, 1],
+  'moves.slideDrag': [0, 5],
+  'moves.slideFriction': [0, 1],
+  'moves.powerSpeed': [0.2, 3],
+  'moves.powerMinCharge': [0, 1],
+  'moves.powerBoost': [1, 4],
+  'moves.recoverSeconds': [0, 1],
+  'moves.thrustSpeed': [0, 20],
+  'moves.thrustAlign': [0, 1],
+  'moves.guardHeight': [-0.3, 0.8],
+  'moves.guardDist': [0.1, 0.8],
+  'moves.guardSensitivity': [0.001, 0.03, 0.0005],
+  'moves.parryWindow': [0, 0.6],
+  'moves.parrySpeed': [0, 15],
+  'moves.parryImpulse': [0, 30],
+  'moves.stunSeconds': [0, 3],
+  'bots.count': [0, 3, 1],
+  'bots.approach': [0, 1, 1],
+  'bots.block': [0, 1, 1],
+  'bots.parry': [0, 1, 1],
+  'bots.attack': [0, 1, 1],
+  'bots.reactionSeconds': [0, 1],
+  'bots.parryChance': [0, 1],
+  'bots.attackCooldown': [0.3, 6],
+
   'props.boxSize': [0.1, 2],
   'props.boxMass': [0.5, 100],
 
@@ -102,6 +132,12 @@ const RANGES: Record<string, Range> = {
   'camera.followSmoothing': [1, 40],
 };
 
+/** stance hand offsets in [-1,1] m, blade direction biases in [-2,2] */
+function stanceRange(key: string): Range | undefined {
+  if (!key.startsWith('stance')) return undefined;
+  return key.includes('.hand') ? [-1, 1] : [-2, 2];
+}
+
 function autoRange(v: number): Range {
   if (v === 0) return [-1, 1];
   const a = Math.abs(v);
@@ -110,6 +146,7 @@ function autoRange(v: number): Range {
 
 export interface PanelActions {
   reset: () => void;
+  resetBots: () => void;
   /** any slider moved (debounced by the caller if needed) */
   changed: () => void;
 }
@@ -126,7 +163,7 @@ export class DebugPanel {
       const folder: FolderApi = this.pane.addFolder({ title: section, expanded: section === 'pd' || section === 'aim' });
       for (const [key, value] of Object.entries(values)) {
         if (typeof value !== 'number') continue;
-        const [min, max, step] = RANGES[`${section}.${key}`] ?? autoRange(value);
+        const [min, max, step] = RANGES[`${section}.${key}`] ?? stanceRange(`${section}.${key}`) ?? autoRange(value);
         folder.addBinding(values, key, { min, max, step: step ?? Math.max(0.001, (max - min) / 1000) });
       }
     }
@@ -140,6 +177,7 @@ export class DebugPanel {
       this.flash('copied to clipboard');
     });
     actionsFolder.addButton({ title: 'Reset scene (R, solo only)' }).on('click', actions.reset);
+    actionsFolder.addButton({ title: 'Reset dummies (solo)' }).on('click', actions.resetBots);
     this.pane.on('change', () => actions.changed());
   }
 

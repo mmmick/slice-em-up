@@ -1,8 +1,15 @@
 # slice em up — project notes
 
 Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (rollback, P2P, up to 4)
-+ M3 active-ragdoll fighters with dismemberment implemented.** User approved sword feel and MP; ragdoll
-feel not yet playtested.
++ M3 active-ragdoll fighters with dismemberment + M4 moveset (stances, power moves, guard/parry, impale,
+jump/sprint/knee slide) and solo AI dummies implemented.** Moveset feel not yet playtested.
+
+## Controls
+
+Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
+(mouse tilts/raises it; pressing it ≤ parryWindow before an enemy blade hits = parry). Mouse5 or F =
+stance power move (hold = wind up, release = strike). 1-4 stances (Chudan/Jodan/Gedan/Waki). WASD,
+Q/E turn, Shift sprint, Space jump, C knee slide (while running). Tab panel → bots section + "Reset dummies".
 
 Live: https://mmmick.github.io/slice-em-up/ (repo `mmmick/slice-em-up`, public).
 Every push to `main` deploys via `.github/workflows/deploy.yml` (npm ci → headless determinism run →
@@ -49,6 +56,8 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - `src/sim/skeleton.ts` — 11-bone ragdoll definition in the BODY frame (+X = fighter's LEFT, +Y up,
   +Z forward; every bone's local +Y points distal→proximal so rest pose = identity). Meshes, mass fractions,
   joint points, hinge flags, end tags (handL/R, footL/R), vital bones (pelvis/torso/head).
+- `src/sim/moves.ts` — button bits (BTN), stance base poses (tuning stance1..4), guard pose, power move
+  keyframes (3 keys each, player-local), pose blending. Poses are {hand, axis, edge?} in player-local space.
 - `src/sim/slicer.ts` — convex mesh plane slicer on plain arrays: clip triangles, cap with sorted
   intersection ring (collinear points dropped), `fixConvexWinding`. MeshData.capStart marks cut-face tris.
 - `src/net/rollback.ts` — GGPO core: actual inputs per tick/slot, prediction = repeat last input
@@ -96,6 +105,25 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - Perf (Node): 4 ragdolls step 0.76 ms, save 0.35 ms, load 0.56 ms, snapshot ~475 KB; worst 15-tick
   rollback ≈ 17 ms.
 
+## Moveset (M4)
+
+- InputFrame carries `btn` (bitmask) and `stance` (1-4) → networked + predicted like everything else.
+- Per-player state machine in `stepFighter`: guard (rising edge sets guardStart), power
+  idle→charge→release→recover (release boosts sword/arm force by powerBoost), aim disc only moves while LMB
+  held, otherwise eases back to the stance pose (idleReturn). Torso twist follows the target hand x.
+- Jump = upward impulse on every attached part + hover off for airSeconds. Slide = forward impulse,
+  low friction on legs/pelvis, hover at slideHeight, drag only. Sprint = moveSpeed × sprintMul.
+- Parry (`processParries`): defender guarding within the window, enemy blade touches defender's sword at
+  ≥ parrySpeed → attacker stunned (sword force ×0.2, arms ×0.3, no guard/power) + impulse on their sword.
+- Impale (in `processCuts`): blade contact within 0.18 m of the tip, motion along the blade ≥ thrustAlign,
+  speed ≥ thrustSpeed → vital bone = kill, limb = cut across the bone axis at the hit point.
+- AI dummies (solo only, `SimOptions.bots` stored in state): slots 1..bots.count, inputs generated inside
+  the sim (`botInput`) from state + sim RNG only → deterministic. Toggles: approach/block/parry/attack.
+  Bots must never read `debug` (not rollback state) — use bodies directly.
+- All PDs use the implicit "stable PD" form (`pdAcc`). Explicit PD + armMassComp 0.6 made the sword buzz
+  at ~9 m/s while idle (velocity flipped sign every tick), which cut anything that touched it.
+  armMassComp is now 0.3.
+
 ## Combat / cutting rules
 
 - Cut: blade collider touching a cuttable prop, relative speed at contact ≥ cutting.cutSpeedThreshold,
@@ -134,7 +162,11 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   ragdoll (Half Sword style), limb effects (head/torso cut kills, arm loss weakens/disarms, leg loss
   kneels/crawls), cuts anywhere along a limb, two-handed katana. Balance assist via hover spring +
   capped upright torque, reaction torque default 0, arm-mass compensation = my calls.
-- Out of scope still: enemies/AI, art, sound, menus beyond the tiny lobby bar.
+- 2026-12-14: user asked for jump, knee slide, moveset, thrust/parry/block, stances 1-4, solo dummies.
+  Their control choice: mouse looks by default, LMB-hold swings, RMB guard/parry, thrust → Mouse5; chose
+  impale (vital = kill, limb = sever) and per-stance power moves. F as Mouse5 fallback, Space/Shift/C keys,
+  dummies inside the deterministic sim, and the stable-PD fix = my calls. Net PROTOCOL = 3.
+- Out of scope still: art, sound, menus beyond the tiny lobby bar.
 
 ---
 

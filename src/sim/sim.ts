@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { dcos, dsin, PI, TAU } from './dmath';
 import { emptyInput, MAX_PLAYERS, MOUSE_FIXED, sanitizeInput, type InputFrame, type SimCommand } from './input';
+import { blendPose, BTN, guardPose, powerPose, powerTicks, swingPose, type LocalPose } from './moves';
 import { Rng } from './rng';
 import {
   BONE, FOREARM_LEN, GRIP_L, GRIP_R, MASS_FRAC_TOTAL, SKELETON, UPPER_ARM_LEN,
@@ -109,6 +110,28 @@ interface PlayerState {
   /** functional limbs (hands / feet still attached) */
   arms: number;
   legs: number;
+  // ---- moveset
+  stance: number;
+  prevBtn: number;
+  guarding: boolean;
+  /** tick when guard was last pressed (parry window starts here) */
+  guardStart: number;
+  guardAngle: number;
+  guardLift: number;
+  power: 'idle' | 'charge' | 'release' | 'recover';
+  powerStance: number;
+  powerTicks: number;
+  stunTicks: number;
+  airTicks: number;
+  jumpCd: number;
+  slideTicks: number;
+  parries: number;
+  // ---- AI dummy
+  bot: boolean;
+  botCd: number;
+  botThreat: number;
+  botCharge: number;
+  botParry: boolean;
 }
 
 export type PlayerView = Readonly<PlayerState>;
@@ -121,6 +144,8 @@ interface JsState {
   entities: EntityState[];
   players: PlayerState[];
   joints: JointRec[];
+  /** solo only: AI dummies may occupy slots 1..3 */
+  bots: boolean;
 }
 
 /** Full rollback-able simulation state. Treat as immutable. */
@@ -197,6 +222,17 @@ interface PreStep {
   com: V3;
 }
 
+/**
+ * Stable (implicit-Euler) PD acceleration: a = (kp·err + (kp·dt + kd)·vrel) / (1 + kd·dt + kp·dt²).
+ * Explicit PD at these gains (kd·dt > 1) overshoots every tick and makes bodies buzz in place.
+ */
+function pdAcc(err: V3, vrel: V3, freq: number, zeta: number): V3 {
+  const w = 2 * PI * freq;
+  const kp = w * w, kd = 2 * zeta * w;
+  const den = 1 + kd * DT + kp * DT * DT;
+  return scale(add(scale(err, kp), scale(vrel, kp * DT + kd)), 1 / den);
+}
+
 /** Two-bone IK with only sqrt: returns elbow/knee and the (reach-clamped) end point. */
 function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mid: V3; end: V3 } {
   const d = sub(target, root);
@@ -217,6 +253,8 @@ export interface SimOptions {
   seed?: number;
   /** player slots active from tick 0 (solo / host = [0]) */
   players?: number[];
+  /** allow AI dummies (solo) */
+  bots?: boolean;
 }
 
 export class Sim {
@@ -242,11 +280,12 @@ export class Sim {
     this.world.timestep = DT;
     this.rng.state = opts.seed ?? 1;
     this.s = {
-      tick: 0, nextId: 1, nextStalk: 1, rng: this.rng.state, entities: [], joints: [],
+      tick: 0, nextId: 1, nextStalk: 1, rng: this.rng.state, entities: [], joints: [], bots: opts.bots ?? false,
       players: Array.from({ length: MAX_PLAYERS }, (_, slot) => this.blankPlayer(slot)),
     };
     this.buildLevel();
     for (const slot of opts.players ?? [0]) this.joinPlayer(slot);
+    this.syncBots();
     this.syncEntities();
   }
 
@@ -280,6 +319,9 @@ export class Sim {
       slot, active: false, alive: false, respawnTicks: 0, kills: 0, deaths: 0, lastKiller: -1,
       yaw: 0, aimU: 0, aimV: 0, edge: v3(0, -1, 0), prevHand: null, prevTargetCom: null, prevTargetRot: null,
       swordEnt: -1, pelvisEnt: -1, swordKey: '', lastCut: null, gait: 0, fallenTicks: 0, arms: 0, legs: 0,
+      stance: 1, prevBtn: 0, guarding: false, guardStart: -1000, guardAngle: 0, guardLift: 0,
+      power: 'idle', powerStance: 1, powerTicks: 0, stunTicks: 0, airTicks: 0, jumpCd: 0, slideTicks: 0, parries: 0,
+      bot: false, botCd: 0, botThreat: 0, botCharge: 0, botParry: false,
     };
   }
 
@@ -533,13 +575,21 @@ export class Sim {
     p.prevTargetRot = null;
     p.fallenTicks = 0;
     p.gait = 0;
+    p.guarding = false;
+    p.guardStart = -1000;
+    p.power = 'idle';
+    p.stunTicks = 0;
+    p.airTicks = 0;
+    p.slideTicks = 0;
+    p.jumpCd = 0;
+    p.prevBtn = 0;
     const yq = yawQuat(p.yaw);
     const ground = v3(sp.x, 0.03, sp.z);
     const toWorld = (l: V3): V3 => add(ground, qRotate(yq, l));
 
     // sword pose first: the arms are posed to hold it
     const pelvisPos = toWorld(BONE.pelvis.rest);
-    const target = this.swordTarget(p, pelvisPos, false);
+    const target = this.swordTarget(p, pelvisPos, swingPose(t, p.stance, 0, 0), false);
     const gripR = add(target.pos, qRotate(target.rot, v3(0, GRIP_R, 0)));
     const gripL = add(target.pos, qRotate(target.rot, v3(0, GRIP_L, 0)));
     const armL = this.armPose(toWorld(BONE.upperArmL.joint!), gripL, p.yaw, 1);
@@ -635,31 +685,40 @@ export class Sim {
 
   // ------------------------------------------------------------ aim helpers
 
-  /** Hand position in player-local space (x right, y up from the pelvis, z forward). */
-  private handLocal(p: PlayerState): V3 {
-    const a = this.tuning.aim;
-    const u = p.aimU, w = p.aimV;
-    return v3(a.shoulderX + u * a.reachX, a.shoulderY + w * a.reachY, a.reachZ - a.arcDepth * (u * u + w * w));
-  }
-
   /** Player-local direction -> world direction (local frame is left-handed: x = right). */
   private localToWorld(yaw: number, l: V3): V3 {
     const s = dsin(yaw), c = dcos(yaw);
     return v3(-c * l.x + s * l.z, l.y, s * l.x + c * l.z);
   }
 
-  /** Sword target (grip centre + orientation), relative to the pelvis position. */
-  private swordTarget(p: PlayerState, base: V3, updateEdge: boolean): { pos: V3; rot: Q4 } {
+  /** Player-local pose the sword should take this tick (stance swing, guard or power move). */
+  private localPose(p: PlayerState): LocalPose {
+    const t = this.tuning;
+    const m = t.moves;
+    if (p.power === 'charge') return powerPose(p.powerStance, 'charge', 0, m.powerSpeed);
+    if (p.power === 'release') return powerPose(p.powerStance, 'release', p.powerTicks, m.powerSpeed);
+    const base = p.guarding ? guardPose(t, p.guardAngle, p.guardLift) : swingPose(t, p.stance, p.aimU, p.aimV);
+    if (p.power === 'recover') {
+      const rec = Math.max(1, Math.round(m.recoverSeconds * TICK_RATE));
+      const end = powerPose(p.powerStance, 'release', 1e9, m.powerSpeed);
+      return blendPose(end, base, Math.min(1, p.powerTicks / rec));
+    }
+    return base;
+  }
+
+  /** World sword target (grip centre + orientation) for a player-local pose, relative to the pelvis. */
+  private swordTarget(p: PlayerState, base: V3, pose: LocalPose, updateEdge: boolean): { pos: V3; rot: Q4 } {
     const a = this.tuning.aim;
-    const hand = this.handLocal(p);
+    const hand = pose.hand;
     if (updateEdge) {
       const motion = p.prevHand ? sub(hand, p.prevHand) : v3();
       p.prevHand = hand;
-      if (len(motion) / DT > a.edgeMinSpeed) {
+      if (pose.edge) p.edge = norm(lerp(p.edge, pose.edge, 0.5), pose.edge);
+      else if (len(motion) / DT > a.edgeMinSpeed) {
         p.edge = norm(lerp(p.edge, norm(motion), Math.min(1, Math.max(0, a.edgeTurnRate))), p.edge);
       }
     }
-    const axisLocal = norm(add(sub(hand, v3(0, a.shoulderY, 0)), v3(0, a.bladeUpBias, a.bladeForwardBias)), v3(0, 0, 1));
+    const axisLocal = pose.axis;
     let edgePerp = sub(p.edge, scale(axisLocal, dot(p.edge, axisLocal)));
     if (len(edgePerp) < 1e-3) {
       const fb = v3(0, -1, 0.3);
@@ -681,6 +740,8 @@ export class Sim {
     const frames = Array.from({ length: MAX_PLAYERS }, (_, i) => sanitizeInput(inputs[i] ?? emptyInput()));
 
     for (const c of frames[0]!.cmds ?? []) this.applyCommand(c);
+    this.syncBots();
+    for (const p of this.s.players) if (p.active && p.bot) frames[p.slot] = this.botInput(p);
 
     W.gravity = { x: 0, y: t.physics.gravity, z: 0 };
     W.numSolverIterations = Math.max(1, Math.round(t.physics.solverIterations));
@@ -710,6 +771,7 @@ export class Sim {
     W.step();
     this.s.tick++;
 
+    this.processParries(pre);
     this.processCuts(pre);
     this.processRespawns();
     this.syncEntities();
@@ -717,7 +779,29 @@ export class Sim {
 
   private applyCommand(c: SimCommand): void {
     if (c.t === 'join') this.joinPlayer(c.slot);
-    else this.leavePlayer(c.slot);
+    else if (c.t === 'leave') this.leavePlayer(c.slot);
+    else {
+      for (const p of this.s.players) {
+        if (!p.active || !p.bot) continue;
+        this.removeRagdoll(p.slot);
+        Object.assign(p, this.blankPlayer(p.slot), { active: true, bot: true, kills: p.kills, deaths: p.deaths });
+        this.spawnRagdoll(p);
+      }
+    }
+  }
+
+  /** Solo: keep `bots.count` AI dummies in slots 1..3. */
+  private syncBots(): void {
+    const want = this.s.bots ? Math.max(0, Math.min(MAX_PLAYERS - 1, Math.round(this.tuning.bots.count))) : 0;
+    for (let slot = 1; slot < MAX_PLAYERS; slot++) {
+      const p = this.s.players[slot]!;
+      if (slot <= want && !p.active) {
+        this.joinPlayer(slot);
+        p.bot = true;
+      } else if (slot > want && p.active && p.bot) {
+        this.leavePlayer(slot);
+      }
+    }
   }
 
   /** Attached body pieces of a slot by bone (first piece wins). */
@@ -729,14 +813,13 @@ export class Sim {
     return m;
   }
 
-  /** PD torque that turns `e` toward `target` (world). Returns the torque applied. */
+  /** PD torque that turns `e` toward `target` (world). */
   private drive(e: EntityState, target: Q4, freq: number, damping: number, maxTorque: number, parent?: EntityState): void {
     const b = this.body(e);
     let qe = qMul(target, qConj(b.rotation()));
     if (qe.w < 0) qe = { x: -qe.x, y: -qe.y, z: -qe.z, w: -qe.w };
-    const w = 2 * PI * freq;
     const av = b.angvel();
-    const acc = sub(scale(v3(2 * qe.x, 2 * qe.y, 2 * qe.z), w * w), scale({ x: av.x, y: av.y, z: av.z }, 2 * damping * w));
+    const acc = pdAcc(v3(2 * qe.x, 2 * qe.y, 2 * qe.z), v3(-av.x, -av.y, -av.z), freq, damping);
     const I = b.effectiveAngularInertia();
     const tq = clampLen(v3(
       I.m11 * acc.x + I.m12 * acc.y + I.m13 * acc.z,
@@ -749,13 +832,91 @@ export class Sim {
     if (parent && r > 0) this.body(parent).addTorque(scale(tq, -r), true);
   }
 
+  /** Low friction on legs + pelvis while knee-sliding. */
+  private setSlideFriction(bones: Map<Bone, EntityState>, friction: number): void {
+    for (const b of ['pelvis', 'thighL', 'thighR', 'shinL', 'shinR'] as const) {
+      const e = bones.get(b);
+      if (e) for (const h of e.colliders) this.world.getCollider(h).setFriction(friction);
+    }
+  }
+
   private stepFighter(p: PlayerState, input: InputFrame): void {
     const t = this.tuning;
     const B = t.body;
+    const M = t.moves;
     const bones = this.boneMap(p.slot);
     const pelvis = bones.get('pelvis');
     if (!pelvis) return;
     const pb = this.body(pelvis);
+
+    // ---- buttons / timers
+    const btn = input.btn;
+    const pressed = btn & ~p.prevBtn;
+    p.prevBtn = btn;
+    const stunned = p.stunTicks > 0;
+    if (stunned) p.stunTicks--;
+    if (p.jumpCd > 0) p.jumpCd--;
+    if (p.airTicks > 0) p.airTicks--;
+    if (input.stance >= 1 && input.stance <= 4 && p.power === 'idle') p.stance = input.stance;
+
+    // ---- guard (RMB): pressing it opens the parry window
+    const guardHeld = (btn & BTN.GUARD) !== 0 && !stunned && p.arms > 0 && p.power !== 'release';
+    if (guardHeld && !p.guarding) p.guardStart = p.bot && !p.botParry ? -1000 : this.s.tick;
+    if (p.bot && p.botParry) p.guardStart = this.s.tick;
+    p.botParry = false;
+    p.guarding = guardHeld;
+
+    // ---- stance power move (Mouse5 / F): hold = wind up, release = strike
+    if (stunned || p.arms === 0) {
+      p.power = 'idle';
+    } else if (p.power === 'idle' || p.power === 'charge') {
+      if ((btn & BTN.POWER) !== 0 && !p.guarding) {
+        if (p.power === 'idle') {
+          p.power = 'charge';
+          p.powerStance = p.stance;
+          p.powerTicks = 0;
+        } else {
+          p.powerTicks++;
+        }
+      } else if (p.power === 'charge') {
+        const ready = p.powerTicks >= Math.round(M.powerMinCharge * TICK_RATE);
+        p.power = ready ? 'release' : 'idle';
+        p.powerTicks = 0;
+      }
+    } else if (p.power === 'release') {
+      if (++p.powerTicks >= powerTicks(p.powerStance, M.powerSpeed)) {
+        p.power = 'recover';
+        p.powerTicks = 0;
+      }
+    } else if (++p.powerTicks >= Math.max(1, Math.round(M.recoverSeconds * TICK_RATE))) {
+      p.power = 'idle';
+    }
+
+    // ---- mouse: guard angle, free swing (LMB) or drift back to the stance pose
+    const ax = input.aimDX / MOUSE_FIXED, ay = input.aimDY / MOUSE_FIXED;
+    if (p.guarding) {
+      p.guardAngle = Math.max(-1.4, Math.min(1.4, p.guardAngle + ax * M.guardSensitivity));
+      p.guardLift = Math.max(-0.35, Math.min(0.4, p.guardLift - ay * M.guardSensitivity * 0.5));
+    } else if ((btn & BTN.SWING) !== 0 && p.power === 'idle') {
+      p.aimU += ax * t.aim.sensitivity;
+      p.aimV -= ay * t.aim.sensitivity;
+      if (t.aim.returnToCenter > 0) {
+        const k = Math.min(1, t.aim.returnToCenter * DT);
+        p.aimU -= p.aimU * k;
+        p.aimV -= p.aimV * k;
+      }
+      const r2 = p.aimU * p.aimU + p.aimV * p.aimV;
+      if (r2 > 1) {
+        const r = Math.sqrt(r2);
+        p.aimU /= r;
+        p.aimV /= r;
+      }
+    } else {
+      const k = Math.min(1, M.idleReturn * DT);
+      p.aimU -= p.aimU * k;
+      p.aimV -= p.aimV * k;
+    }
+    const pose = this.localPose(p);
 
     // ---- heading
     p.yaw -= (input.lookDX / MOUSE_FIXED) * t.player.lookSensitivity;
@@ -763,6 +924,7 @@ export class Sim {
     while (p.yaw > PI) p.yaw -= TAU;
     while (p.yaw < -PI) p.yaw += TAU;
     const yq = yawQuat(p.yaw);
+    const left = qRotate(yq, AXIS_X);
 
     // ---- balance: hover spring holds the pelvis up, horizontal force walks
     let mass = 0;
@@ -770,83 +932,114 @@ export class Sim {
     const pp = pb.translation();
     const pv = pb.linvel();
     const legFactor = p.legs >= 2 ? 1 : p.legs === 1 ? B.oneLegSpeed : B.noLegSpeed;
-    const hTarget = p.legs >= 2 ? B.standHeight : p.legs === 1 ? B.kneelHeight : B.crawlHeight;
+    const hStand = p.legs >= 2 ? B.standHeight : p.legs === 1 ? B.kneelHeight : B.crawlHeight;
     const hit = this.world.castRay(new RAPIER.Ray({ x: pp.x, y: pp.y, z: pp.z }, { x: 0, y: -1, z: 0 }),
       B.standHeight + 0.5, true, undefined, GROUND_RAY);
+    const grounded = hit !== null && hit.timeOfImpact < hStand + 0.25;
     const up = qRotate(pb.rotation(), AXIS_Y);
     p.fallenTicks = up.y < 0.6 ? p.fallenTicks + 1 : 0;
     let move = this.localToWorld(p.yaw, v3(input.moveX, 0, input.moveZ));
     move = clampLen(move, 1);
-    if (hit) {
-      const height = hit.timeOfImpact;
-      const w = 2 * PI * B.hoverFrequency;
-      let fy = mass * (w * w * (hTarget - height) - 2 * B.hoverDamping * w * pv.y - t.physics.gravity);
-      fy = Math.max(0, Math.min(fy, mass * 40));
-      const vt = scale(move, t.player.moveSpeed * legFactor);
-      const fh = clampLen(v3(mass * B.moveGain * (vt.x - pv.x), 0, mass * B.moveGain * (vt.z - pv.z)), B.maxMoveForce);
-      pb.addForce(v3(fh.x, fy, fh.z), true);
+    const hSpeed = Math.sqrt(pv.x * pv.x + pv.z * pv.z);
+
+    // jump: launch every attached part so the whole body leaves the ground together
+    if ((pressed & BTN.JUMP) !== 0 && grounded && p.jumpCd === 0 && p.legs > 0 && !stunned) {
+      for (const e of bones.values()) {
+        const b = this.body(e);
+        b.applyImpulse(v3(0, b.mass() * (M.jumpSpeed - b.linvel().y), 0), true);
+      }
+      p.airTicks = Math.round(M.airSeconds * TICK_RATE);
+      p.jumpCd = Math.round(M.jumpCooldown * TICK_RATE);
+      if (p.slideTicks > 0) {
+        p.slideTicks = 0;
+        this.setSlideFriction(bones, 0.5);
+      }
     }
-    const speed = Math.sqrt(pv.x * pv.x + pv.z * pv.z);
-    p.gait += speed * B.gaitFrequency * DT;
+    // knee slide: needs speed; boosts forward, then glides with low friction
+    if ((pressed & BTN.SLIDE) !== 0 && grounded && p.slideTicks === 0 && hSpeed >= M.slideMinSpeed && p.legs > 0 && p.airTicks === 0) {
+      const dir = scale(v3(pv.x, 0, pv.z), 1 / hSpeed);
+      for (const e of bones.values()) {
+        const b = this.body(e);
+        b.applyImpulse(scale(dir, b.mass() * M.slideBoost), true);
+      }
+      p.slideTicks = Math.round(M.slideSeconds * TICK_RATE);
+      this.setSlideFriction(bones, M.slideFriction);
+    }
+    const sliding = p.slideTicks > 0;
+    if (sliding && --p.slideTicks === 0) this.setSlideFriction(bones, 0.5);
+
+    const sprint = (btn & BTN.SPRINT) !== 0 && p.legs >= 2 ? M.sprintMul : 1;
+    const vt = scale(move, t.player.moveSpeed * legFactor * sprint);
+    if (hit && p.airTicks === 0) {
+      const height = hit.timeOfImpact;
+      const hTarget = sliding ? M.slideHeight : hStand;
+      let fy = mass * (pdAcc(v3(0, hTarget - height, 0), v3(0, -pv.y, 0), B.hoverFrequency, B.hoverDamping).y - t.physics.gravity);
+      fy = Math.max(0, Math.min(fy, mass * 40));
+      const fh = sliding
+        ? v3(-mass * M.slideDrag * pv.x, 0, -mass * M.slideDrag * pv.z)
+        : clampLen(v3(mass * B.moveGain * (vt.x - pv.x), 0, mass * B.moveGain * (vt.z - pv.z)), B.maxMoveForce);
+      pb.addForce(v3(fh.x, fy, fh.z), true);
+    } else if (!hit || p.airTicks > 0) {
+      const fh = clampLen(v3(mass * B.moveGain * M.airControl * (vt.x - pv.x), 0, mass * B.moveGain * M.airControl * (vt.z - pv.z)),
+        B.maxMoveForce * M.airControl);
+      pb.addForce(fh, true);
+    }
+    p.gait += hSpeed * B.gaitFrequency * DT;
     if (p.gait > TAU) p.gait -= TAU;
 
     // ---- posture
     const getUp = 1 + B.getUpBoost * Math.min(1, p.fallenTicks / Math.max(1, B.getUpSeconds * TICK_RATE));
-    const twist = -p.aimU * B.torsoTwist; // aim right => torso turns right (yaw decreases)
+    const twist = -pose.hand.x * B.torsoTwist; // sword to the right => torso turns right
+    const lean = sliding ? qAxisAngle(left, -0.3) : IDENTITY; // lean back on the knees
     this.drive(pelvis, yq, B.uprightFrequency, B.uprightDamping, B.maxUprightTorque * getUp);
     const torso = bones.get('torso');
-    if (torso) this.drive(torso, yawQuat(p.yaw + twist), B.uprightFrequency, B.uprightDamping, B.maxUprightTorque * getUp);
+    if (torso) this.drive(torso, qMul(lean, yawQuat(p.yaw + twist)), B.uprightFrequency, B.uprightDamping, B.maxUprightTorque * getUp);
     const head = bones.get('head');
     if (head && torso) this.drive(head, yawQuat(p.yaw + twist * 0.5), B.limbFrequency, B.limbDamping, B.limbMaxTorque, torso);
 
-    // legs: simple gait (thigh swing + knee bend) in the yaw frame
-    const stride = Math.min(1, speed / Math.max(0.1, t.player.moveSpeed));
-    const left = qRotate(yq, AXIS_X);
+    // legs: gait, kneeling slide, or tucked in the air
+    const stride = Math.min(1, hSpeed / Math.max(0.1, t.player.moveSpeed));
     for (const [thighB, shinB, phase] of [['thighL', 'shinL', 0], ['thighR', 'shinR', PI]] as const) {
-      const sw = dsin(p.gait + phase) * B.gaitSwing * stride;
-      const knee = 0.08 + B.kneeBend * stride * Math.max(0, dsin(p.gait + phase + PI / 2));
+      let sw: number, knee: number;
+      if (sliding) {
+        sw = 0.25;
+        knee = 1.75;
+      } else if (p.airTicks > 0) {
+        sw = phase === 0 ? 0.6 : 0.2;
+        knee = 1.1;
+      } else {
+        sw = dsin(p.gait + phase) * B.gaitSwing * stride;
+        knee = 0.08 + B.kneeBend * stride * Math.max(0, dsin(p.gait + phase + PI / 2));
+      }
       const thigh = bones.get(thighB), shin = bones.get(shinB);
       if (thigh) this.drive(thigh, qMul(qAxisAngle(left, -sw), yq), B.limbFrequency, B.limbDamping, B.limbMaxTorque, pelvis);
       if (shin) this.drive(shin, qMul(qAxisAngle(left, -sw + knee), yq), B.limbFrequency, B.limbDamping, B.limbMaxTorque, thigh);
     }
 
     // ---- sword + arms
-    const target = this.stepSword(p, input, { x: pp.x, y: pp.y, z: pp.z });
+    const strength = (stunned ? 0.2 : 1) * (p.power === 'release' ? M.powerBoost : 1);
+    const target = this.stepSword(p, { x: pp.x, y: pp.y, z: pp.z }, pose, strength);
     if (target && torso) {
+      const armTorque = B.armMaxTorque * (stunned ? 0.3 : 1) * (p.power === 'release' ? M.powerBoost : 1);
       for (const [side, upB, foreB, gripY] of [[1, 'upperArmL', 'forearmL', GRIP_L], [-1, 'upperArmR', 'forearmR', GRIP_R]] as const) {
         const upper = bones.get(upB);
         if (!upper) continue;
         const shoulder = this.toWorldOf(torso, sub(BONE[upB].joint!, BONE.torso.rest));
         const grip = add(target.pos, qRotate(target.rot, v3(0, gripY, 0)));
-        const pose = this.armPose(shoulder, grip, p.yaw, side);
-        this.drive(upper, pose.upper.rot, B.armFrequency, B.limbDamping, B.armMaxTorque, torso);
+        const ap = this.armPose(shoulder, grip, p.yaw, side);
+        this.drive(upper, ap.upper.rot, B.armFrequency, B.limbDamping, armTorque, torso);
         const fore = bones.get(foreB);
-        if (fore) this.drive(fore, pose.fore.rot, B.armFrequency, B.limbDamping, B.armMaxTorque, upper);
+        if (fore) this.drive(fore, ap.fore.rot, B.armFrequency, B.limbDamping, armTorque, upper);
       }
     }
   }
 
-  /** Sword PD toward the aim target. Returns the target (null when disarmed). */
-  private stepSword(p: PlayerState, input: InputFrame, base: V3): { pos: V3; rot: Q4 } | null {
+  /** Sword PD toward the pose. Returns the world target (null when disarmed). */
+  private stepSword(p: PlayerState, base: V3, pose: LocalPose, strengthMul: number): { pos: V3; rot: Q4 } | null {
     const t = this.tuning;
-    const a = t.aim;
     const pd = t.pd;
     const body = this.body(this.byId.get(p.swordEnt)!);
-
-    p.aimU += (input.aimDX / MOUSE_FIXED) * a.sensitivity;
-    p.aimV -= (input.aimDY / MOUSE_FIXED) * a.sensitivity;
-    if (a.returnToCenter > 0) {
-      const k = Math.min(1, a.returnToCenter * DT);
-      p.aimU -= p.aimU * k;
-      p.aimV -= p.aimV * k;
-    }
-    const r2 = p.aimU * p.aimU + p.aimV * p.aimV;
-    if (r2 > 1) {
-      const r = Math.sqrt(r2);
-      p.aimU /= r;
-      p.aimV /= r;
-    }
-    const target = this.swordTarget(p, base, true);
+    const target = this.swordTarget(p, base, pose, true);
     const d = this.debug[p.slot]!;
     d.targetPos = target.pos;
     d.targetRot = target.rot;
@@ -859,7 +1052,7 @@ export class Sim {
       p.prevTargetRot = null;
       return null;
     }
-    const strength = p.arms >= 2 ? 1 : t.body.oneArmForce;
+    const strength = (p.arms >= 2 ? 1 : t.body.oneArmForce) * strengthMul;
 
     // the sword drags the arms along: count part of their mass so the PD gains still mean "how fast"
     let armMass = 0;
@@ -873,8 +1066,7 @@ export class Sim {
     const targetCom = add(target.pos, qRotate(target.rot, body.localCom()));
     const targetVel = p.prevTargetCom ? scale(sub(targetCom, p.prevTargetCom), pd.velocityFeedforward / DT) : v3();
     p.prevTargetCom = targetCom;
-    const wp = 2 * PI * pd.posFrequency;
-    let force = scale(add(scale(sub(targetCom, com), wp * wp), scale(sub(targetVel, body.linvel()), 2 * pd.posDampingRatio * wp)), mass);
+    let force = scale(pdAcc(sub(targetCom, com), sub(targetVel, body.linvel()), pd.posFrequency, pd.posDampingRatio), mass);
     force = { x: force.x, y: force.y - body.mass() * t.physics.gravity * pd.gravityComp, z: force.z };
     force = clampLen(force, pd.maxForce * strength);
 
@@ -888,8 +1080,7 @@ export class Sim {
       targetAngVel = scale(v3(qd.x, qd.y, qd.z), (2 * pd.velocityFeedforward) / DT);
     }
     p.prevTargetRot = target.rot;
-    const wr = 2 * PI * pd.rotFrequency;
-    const angAcc = add(scale(rotErr, wr * wr), scale(sub(targetAngVel, body.angvel()), 2 * pd.rotDampingRatio * wr));
+    const angAcc = pdAcc(rotErr, sub(targetAngVel, body.angvel()), pd.rotFrequency, pd.rotDampingRatio);
     const I = body.effectiveAngularInertia();
     const torque = clampLen(v3(
       I.m11 * angAcc.x + I.m12 * angAcc.y + I.m13 * angAcc.z,
@@ -902,6 +1093,66 @@ export class Sim {
     d.forceUsed = len(force) / Math.max(1e-6, pd.maxForce);
     d.torqueUsed = len(torque) / Math.max(1e-6, pd.maxTorque);
     return target;
+  }
+
+  // ------------------------------------------------------------ AI dummies (deterministic, solo only)
+
+  /** Sword tip position + velocity of a slot, read straight from the bodies (never from `debug`). */
+  private swordTip(p: PlayerState): { pos: V3; vel: V3 } | null {
+    const se = this.byId.get(p.swordEnt);
+    if (!se) return null;
+    const pos = this.toWorldOf(se, this.tipLocal());
+    const v = this.body(se).velocityAtPoint(pos);
+    return { pos, vel: { x: v.x, y: v.y, z: v.z } };
+  }
+
+  private botInput(p: PlayerState): InputFrame {
+    const f = emptyInput();
+    const B = this.tuning.bots;
+    const M = this.tuning.moves;
+    if (p.botCd > 0) p.botCd--;
+    if (!p.alive) return f;
+    const me = this.byId.get(p.pelvisEnt);
+    const target = this.s.players.find((o) => o.active && o.alive && !o.bot);
+    const tp = target ? this.byId.get(target.pelvisEnt) : undefined;
+    if (!me || !target || !tp) return f;
+    const mePos = this.toWorldOf(me, v3());
+    const to = sub(this.toWorldOf(tp, v3()), mePos);
+    to.y = 0;
+    const dist = len(to);
+    const fwd = v3(dsin(p.yaw), 0, dcos(p.yaw));
+    const right = v3(-dcos(p.yaw), 0, dsin(p.yaw));
+    const side = dot(to, right), ahead = dot(to, fwd);
+    f.turn = ahead < 0 ? 1 : side > 0.12 * dist ? 1 : side < -0.12 * dist ? -1 : 0;
+    if (B.approach >= 0.5) f.moveZ = dist > 1.6 ? 1 : dist < 0.9 ? -1 : 0;
+
+    // threat = the player's blade tip close and moving fast
+    const tip = this.swordTip(target);
+    const threatDist = tip ? len(sub(tip.pos, mePos)) : 99;
+    const threatSpeed = tip ? len(tip.vel) : 0;
+    const threat = threatDist < 1.7 && threatSpeed > 3;
+    p.botThreat = threat ? p.botThreat + 1 : 0;
+    if (threat && tip && (B.block >= 0.5 || B.parry >= 0.5)) {
+      f.btn |= BTN.GUARD;
+      const rel = sub(tip.pos, mePos);
+      const angle = Math.max(-1.2, Math.min(1.2, dot(rel, right) * 2.5));
+      const lift = Math.max(-0.3, Math.min(0.35, (rel.y - M.guardHeight) * 0.8));
+      const sens = Math.max(1e-4, M.guardSensitivity);
+      f.aimDX = Math.round(((angle - p.guardAngle) / sens) * MOUSE_FIXED);
+      f.aimDY = Math.round((-(lift - p.guardLift) / (sens * 0.5)) * MOUSE_FIXED);
+      const react = Math.max(1, Math.round(B.reactionSeconds * TICK_RATE));
+      if (B.parry >= 0.5 && p.botThreat === react && this.rng.next() < B.parryChance) p.botParry = true;
+    } else if (B.attack >= 0.5 && dist < 2 && p.botCd === 0) {
+      // wind up a power move, release after ~0.3 s
+      if (p.botCharge === 0) f.stance = 1 + Math.floor(this.rng.next() * 4);
+      p.botCharge++;
+      if (p.botCharge < 18) f.btn |= BTN.POWER;
+      else {
+        p.botCharge = 0;
+        p.botCd = Math.round(B.attackCooldown * TICK_RATE * (0.7 + 0.6 * this.rng.next()));
+      }
+    }
+    return f;
   }
 
   // ------------------------------------------------------------ blade contacts
@@ -924,8 +1175,46 @@ export class Sim {
     return add(pre.lin, cross(pre.ang, sub(pt, pre.com)));
   }
 
+  /** Guard pressed shortly before an enemy blade hits your sword = parry: attacker stunned + disarmed swing. */
+  private processParries(pre: (PreStep | null)[]): void {
+    const M = this.tuning.moves;
+    const win = Math.max(1, Math.round(M.parryWindow * TICK_RATE));
+    for (const d of this.s.players) {
+      const pd = pre[d.slot];
+      if (!d.active || !d.alive || !d.guarding || !pd || this.s.tick - d.guardStart > win) continue;
+      const ds = this.byId.get(d.swordEnt);
+      if (!ds) continue;
+      for (const a of this.s.players) {
+        const pa = pre[a.slot];
+        if (a === d || !a.active || !a.alive || a.stunTicks > 0 || !pa) continue;
+        const as = this.byId.get(a.swordEnt);
+        if (!as) continue;
+        const aBlade = this.world.getCollider(as.colliders[2]!);
+        let hitPt: V3 | null = null;
+        for (const h of ds.colliders) {
+          const pts = this.bladeContacts(aBlade, this.world.getCollider(h));
+          if (pts.length) {
+            hitPt = pts[0]!;
+            break;
+          }
+        }
+        if (!hitPt) continue;
+        const va = Sim.velAt(pa, hitPt);
+        if (len(sub(va, Sim.velAt(pd, hitPt))) < M.parrySpeed) continue;
+        a.stunTicks = Math.max(1, Math.round(M.stunSeconds * TICK_RATE));
+        a.power = 'idle';
+        const away = norm(add(scale(norm(va), -1), v3(0, 0.6, 0)), v3(0, 1, 0));
+        this.body(as).applyImpulse(scale(away, M.parryImpulse), true);
+        d.parries++;
+        d.guardStart = -1000; // one parry per press
+        break;
+      }
+    }
+  }
+
   private processCuts(pre: (PreStep | null)[]): void {
     const c = this.tuning.cutting;
+    const M = this.tuning.moves;
     for (const p of this.s.players) {
       const ps = pre[p.slot];
       if (!p.active || !p.alive || !ps) continue;
@@ -936,6 +1225,7 @@ export class Sim {
       const sr = swordBody.rotation();
       const axis = qRotate(sr, AXIS_Y);
       const flat = qRotate(sr, AXIS_X);
+      const tipAlong = this.tipLocal().y;
 
       const cands: EntityState[] = [];
       this.world.contactPairsWith(blade, (other) => {
@@ -956,8 +1246,29 @@ export class Sim {
         const tv = targetBody.velocityAtPoint(pt);
         const rel = sub(Sim.velAt(ps, pt), { x: tv.x, y: tv.y, z: tv.z });
         const speed = len(rel);
-        if (speed < c.cutSpeedThreshold) continue;
+        if (speed < 1e-6) continue;
         const dir = scale(rel, 1 / speed);
+
+        // impale: tip-first hit along the blade on a body part
+        const along = dot(sub(pt, this.toWorldOf(se, v3())), axis);
+        if (e.kind === 'body' && tipAlong - along < 0.18 && dot(dir, axis) >= M.thrustAlign && speed >= M.thrustSpeed) {
+          const victim = this.s.players[e.slot];
+          if (e.bone && BONE[e.bone].vital && e.attached && victim?.alive) {
+            this.kill(victim, p.slot);
+            this.body(e).applyImpulse(scale(axis, speed * 2), true);
+            cuts++;
+          } else {
+            // sever across the limb at the hit point
+            const plane = { point: pt, normal: qRotate(targetBody.rotation(), AXIS_Y) };
+            if (this.cutEntity(e, plane, rel, p.slot)) {
+              cuts++;
+              p.lastCut = plane;
+            }
+          }
+          continue;
+        }
+
+        if (speed < c.cutSpeedThreshold) continue;
         if (Math.abs(dot(dir, flat)) > c.edgeTolerance) continue; // flat of the blade: just a slap
         const n = cross(axis, dir);
         if (len(n) < 1e-3) continue;
@@ -1160,6 +1471,7 @@ function copyJs(js: JsState): JsState {
     entities: js.entities.map((e) => ({ ...e })),
     players: js.players.map((p) => ({ ...p })),
     joints: js.joints,
+    bots: js.bots,
   };
 }
 

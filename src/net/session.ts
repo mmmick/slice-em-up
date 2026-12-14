@@ -11,7 +11,7 @@ import {
 } from '../sim';
 import { RollbackSession } from './rollback';
 
-export const PROTOCOL = 2; // bump whenever the sim changes: old builds must not join
+export const PROTOCOL = 3; // bump whenever the sim changes: old builds must not join
 export const INPUT_DELAY = 2;
 const HOST_MAX_ROLLBACK = 15;
 const GUEST_MAX_ROLLBACK = 24;
@@ -127,7 +127,7 @@ export class NetSession {
     this.tuning = tuning;
     this.transport = transport;
     if (role !== 'guest') {
-      this.rb = new RollbackSession(new Sim(tuning, { seed: opts.seed ?? 1, players: [0] }));
+      this.rb = new RollbackSession(new Sim(tuning, { seed: opts.seed ?? 1, players: [0], bots: role === 'solo' }));
       this.localSlot = 0;
       for (let t = 0; t < INPUT_DELAY; t++) this.rb.setInput(0, t, emptyInput());
       this.lastFilled[0] = Infinity; // slot 0 is always the host
@@ -559,6 +559,13 @@ export class NetSession {
     const pending = this.buffered;
     this.buffered = [];
     for (const m of pending) this.guestMessage(from, m);
+  }
+
+  /** Solo/host: schedule a sim command (e.g. reset the AI dummies) in our own input stream. */
+  command(cmd: SimCommand): void {
+    if (this.role === 'guest' || !this.rb) return;
+    this.pendingCmds.push({ tick: this.rb.tick + INPUT_DELAY, cmd });
+    this.pendingCmds.sort((a, b) => a.tick - b.tick);
   }
 
   /** Host: tuning changed mid-match -> push state + new tuning to every guest. */

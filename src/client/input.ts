@@ -1,58 +1,83 @@
 import { MOUSE_FIXED, type InputFrame } from '../sim';
+import { BTN } from '../sim/moves';
 
 /**
  * Gathers keyboard + pointer-locked mouse into one serializable InputFrame per sim tick.
- * Mouse: moves the sword target. Hold right mouse button to turn the player with the mouse instead.
+ *
+ * Mouse: turns the body / camera by default. Hold LMB = mouse swings the sword.
+ * Hold RMB = guard (mouse tilts / raises the guard). Mouse5 or F = stance power move.
+ * Space jump, Shift sprint, C knee slide (while running), 1-4 stances, Q/E turn.
  */
 export class InputGatherer {
   private keys = new Set<string>();
   private aimX = 0;
   private aimY = 0;
   private lookX = 0;
+  private lmb = false;
   private rmb = false;
+  private m5 = false;
+  stance = 1;
   locked = false;
 
   /** one-shot hotkey handlers */
   onKey: (code: string) => void = () => {};
   onLockChange: (locked: boolean) => void = () => {};
+  /** vertical mouse in look mode (camera pitch, client only), in px */
+  onPitch: (dy: number) => void = () => {};
 
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (['Tab', 'F1', 'F2', 'Space'].includes(e.code)) e.preventDefault();
-      if (!e.repeat) this.onKey(e.code);
+      if (!e.repeat) {
+        const d = /^Digit([1-4])$/.exec(e.code);
+        if (d) this.stance = Number(d[1]);
+        this.onKey(e.code);
+      }
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.rmb = false;
+      this.lmb = this.rmb = this.m5 = false;
     });
 
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.target;
-      if (!this.locked) this.rmb = false;
+      if (!this.locked) this.lmb = this.rmb = this.m5 = false;
       this.onLockChange(this.locked);
     });
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
-      if (this.rmb) this.lookX += e.movementX;
-      else {
+      if (this.lmb || this.rmb) {
         this.aimX += e.movementX;
         this.aimY += e.movementY;
+      } else {
+        this.lookX += e.movementX;
+        this.onPitch(e.movementY);
       }
     });
+    const setButton = (button: number, down: boolean): void => {
+      if (button === 0) this.lmb = down;
+      else if (button === 2) this.rmb = down;
+      else if (button === 4) this.m5 = down;
+    };
     this.target.addEventListener('mousedown', (e) => {
-      if (e.button === 2) this.rmb = true;
+      if (!this.locked) return; // the click that grabs the pointer shouldn't swing
+      setButton(e.button, true);
+      if (e.button >= 3) e.preventDefault();
     });
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 2) this.rmb = false;
+      setButton(e.button, false);
+      if (e.button >= 3) e.preventDefault(); // side buttons = browser back/forward otherwise
+    });
+    window.addEventListener('auxclick', (e) => {
+      if (e.button >= 3) e.preventDefault();
     });
     this.target.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   requestLock(): void {
     const p = this.target.requestPointerLock() as unknown;
-    // newer browsers return a promise that rejects if called too soon after an exit
     if (p instanceof Promise) p.catch(() => {});
   }
 
@@ -60,8 +85,9 @@ export class InputGatherer {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  get lookMode(): boolean {
-    return this.rmb;
+  /** What the mouse currently does (HUD). */
+  get mouseMode(): string {
+    return this.rmb ? 'guard' : this.lmb ? 'swing' : 'look';
   }
 
   private axis(neg: string, pos: string): number {
@@ -75,6 +101,14 @@ export class InputGatherer {
     this.aimX -= ax / MOUSE_FIXED;
     this.aimY -= ay / MOUSE_FIXED;
     this.lookX -= lx / MOUSE_FIXED;
+    const k = (c: string): boolean => this.keys.has(c);
+    const btn =
+      (this.lmb ? BTN.SWING : 0) |
+      (this.rmb ? BTN.GUARD : 0) |
+      (this.m5 || k('KeyF') ? BTN.POWER : 0) |
+      (k('Space') ? BTN.JUMP : 0) |
+      (k('KeyC') ? BTN.SLIDE : 0) |
+      (k('ShiftLeft') || k('ShiftRight') ? BTN.SPRINT : 0);
     return {
       moveX: this.axis('KeyA', 'KeyD'),
       moveZ: this.axis('KeyS', 'KeyW'),
@@ -82,6 +116,8 @@ export class InputGatherer {
       aimDX: ax,
       aimDY: ay,
       lookDX: lx,
+      btn,
+      stance: this.stance,
     };
   }
 }

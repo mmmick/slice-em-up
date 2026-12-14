@@ -1,4 +1,5 @@
 import { MOUSE_FIXED, initPhysics, type InputFrame, type Sim } from '../sim';
+import { BTN, POWER_NAMES, STANCE_NAMES } from '../sim/moves';
 import { NetSession, type Role } from '../net/session';
 import { DebugOverlay } from './debugOverlay';
 import { DebugPanel } from './debugPanel';
@@ -65,6 +66,7 @@ async function main(): Promise<void> {
     reset: () => {
       if (session.role === 'solo') start('solo', null);
     },
+    resetBots: () => session.command({ t: 'resetBots' }),
     changed: () => {
       // host: push new values to guests (debounced: sliders fire continuously)
       clearTimeout(tuneTimer);
@@ -134,6 +136,7 @@ async function main(): Promise<void> {
         break;
     }
   };
+  input.onPitch = (dy) => renderer.addPitch(dy * tuning.player.lookSensitivity);
   input.onLockChange = (locked) => {
     clickToPlay.style.display = locked ? 'none' : 'flex';
   };
@@ -143,10 +146,11 @@ async function main(): Promise<void> {
   });
 
   hud.textContent = [
-    'mouse      swing sword (move target)',
-    'RMB+mouse  turn      Q/E turn',
-    'WASD       move      R reset (solo)',
-    'Tab tuning   F1 physics wires   F2 sword debug',
+    'mouse      look / turn          Q/E turn',
+    'LMB+mouse  swing sword          RMB guard (tap just before a hit = parry)',
+    'Mouse5 / F hold+release = stance move   1-4 stance',
+    'WASD move  Shift sprint  Space jump  C knee slide (running)',
+    'R reset (solo)  Tab tuning (bots: dummies)  F1 wires  F2 sword debug',
   ].join('\n');
 
   // ---- start: join a room from the URL, else solo
@@ -168,6 +172,7 @@ async function main(): Promise<void> {
     if (DEMO && session.sim) {
       const phase = Math.floor(session.sim.tick / 40) % 4;
       const dir = [[1, 1], [-1, 0], [1, -1], [-1, 0]][phase]!;
+      f.btn |= BTN.SWING;
       f.aimDX += dir[0]! * 9 * MOUSE_FIXED;
       f.aimDY += dir[1]! * 9 * MOUSE_FIXED;
     }
@@ -236,9 +241,13 @@ async function main(): Promise<void> {
       `tip  ${d.tipSpeed.toFixed(1).padStart(5)} m/s ${d.tipSpeed >= tuning.cutting.cutSpeedThreshold ? 'CUT' : ''}\n` +
       `force  ${bar(d.forceUsed)}\n` +
       `torque ${bar(d.torqueUsed)}\n` +
-      `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}${input.lookMode ? '  [look]' : ''}`;
+      `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}  mouse: ${input.mouseMode}`;
     const meP = slot >= 0 ? sim.players[slot] : undefined;
     if (meP?.active && meP.alive) {
+      const act = meP.stunTicks > 0 ? 'STUNNED' : meP.power === 'charge' ? `winding up ${POWER_NAMES[meP.powerStance]}`
+        : meP.power === 'release' ? POWER_NAMES[meP.powerStance] : meP.guarding ? 'guard' : meP.slideTicks > 0 ? 'sliding'
+        : meP.airTicks > 0 ? 'jump' : '';
+      txt += `\nstance ${meP.stance} ${STANCE_NAMES[meP.stance]}  ${act}  parries ${meP.parries}`;
       txt += `
 arms ${meP.arms}/2${meP.arms === 0 ? ' DISARMED' : meP.arms === 1 ? ' (one-handed)' : ''}  legs ${meP.legs}/2${meP.legs === 0 ? ' CRAWLING' : meP.legs === 1 ? ' (kneeling)' : ''}`;
     }

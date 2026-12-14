@@ -13,15 +13,70 @@
     "sensitivity": 0.004,
     "reachX": 0.55,
     "reachY": 0.6,
-    "reachZ": 0.55,
     "arcDepth": 0.3,
-    "shoulderX": 0.12,
     "shoulderY": 0.3,
-    "bladeUpBias": 0.45,
-    "bladeForwardBias": 0.5,
     "edgeTurnRate": 0.35,
     "edgeMinSpeed": 0.8,
     "returnToCenter": 0
+  },
+  "stance1": {
+    "handX": 0,
+    "handY": 0.3,
+    "handZ": 0.45,
+    "bladeX": 0,
+    "bladeY": 0.45,
+    "bladeZ": 0.5
+  },
+  "stance2": {
+    "handX": 0,
+    "handY": 0.62,
+    "handZ": 0.18,
+    "bladeX": 0,
+    "bladeY": 1,
+    "bladeZ": -0.35
+  },
+  "stance3": {
+    "handX": 0.05,
+    "handY": 0.02,
+    "handZ": 0.42,
+    "bladeX": 0,
+    "bladeY": -0.55,
+    "bladeZ": 0.45
+  },
+  "stance4": {
+    "handX": 0.28,
+    "handY": 0.08,
+    "handZ": 0.08,
+    "bladeX": 0.35,
+    "bladeY": -0.2,
+    "bladeZ": -0.75
+  },
+  "moves": {
+    "idleReturn": 2.5,
+    "sprintMul": 1.6,
+    "jumpSpeed": 3.2,
+    "jumpCooldown": 0.6,
+    "airSeconds": 0.35,
+    "airControl": 0.25,
+    "slideMinSpeed": 3,
+    "slideBoost": 2,
+    "slideSeconds": 0.8,
+    "slideHeight": 0.5,
+    "slideDrag": 1.2,
+    "slideFriction": 0.05,
+    "powerSpeed": 1,
+    "powerMinCharge": 0.12,
+    "powerBoost": 1.4,
+    "recoverSeconds": 0.18,
+    "thrustSpeed": 5,
+    "thrustAlign": 0.7,
+    "guardHeight": 0.3,
+    "guardDist": 0.4,
+    "guardSensitivity": 0.006,
+    "parryWindow": 0.2,
+    "parrySpeed": 4,
+    "parryImpulse": 6,
+    "stunSeconds": 0.8
   },
   "sword": {
     "bladeLength": 0.95,
@@ -44,7 +99,7 @@
     "maxTorque": 60,
     "gravityComp": 1,
     "velocityFeedforward": 1,
-    "armMassComp": 0.6
+    "armMassComp": 0.3
   },
   "body": {
     "mass": 70,
@@ -61,7 +116,7 @@
     "limbMaxTorque": 150,
     "armFrequency": 9,
     "armMaxTorque": 120,
-    "torsoTwist": 0.6,
+    "torsoTwist": 1,
     "gaitFrequency": 8,
     "gaitSwing": 0.45,
     "kneeBend": 0.7,
@@ -96,6 +151,16 @@
   },
   "combat": {
     "respawnSeconds": 3
+  },
+  "bots": {
+    "count": 1,
+    "approach": 1,
+    "block": 1,
+    "parry": 0,
+    "attack": 0,
+    "reactionSeconds": 0.2,
+    "parryChance": 0.7,
+    "attackCooldown": 2
   },
   "camera": {
     "distance": 2.4,
