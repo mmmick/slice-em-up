@@ -1,6 +1,7 @@
 import { MOUSE_FIXED, initPhysics, type InputFrame, type Sim } from '../sim';
 import { BTN, POWER_NAMES, STANCE_NAMES } from '../sim/moves';
 import { NetSession, type Role } from '../net/session';
+import { Sfx } from './audio';
 import { DebugOverlay } from './debugOverlay';
 import { DebugPanel } from './debugPanel';
 import { InputGatherer } from './input';
@@ -27,6 +28,8 @@ async function main(): Promise<void> {
   await initPhysics();
 
   const renderer = new Renderer($('app'));
+  const sfx = new Sfx();
+  renderer.fx.onEvent = (e) => sfx.event(e);
   const overlay = new DebugOverlay(renderer.scene);
   const input = new InputGatherer(renderer.canvas);
   const hud = $('hud');
@@ -134,14 +137,22 @@ async function main(): Promise<void> {
       case 'KeyR':
         if (session.role === 'solo') start('solo', null);
         break;
+      case 'KeyM':
+        sfx.unlock();
+        sfx.toggleMute();
+        break;
     }
   };
   input.onPitch = (dy) => renderer.addPitch(dy * tuning.player.lookSensitivity);
   input.onLockChange = (locked) => {
     clickToPlay.style.display = locked ? 'none' : 'flex';
   };
-  clickToPlay.addEventListener('click', () => input.requestLock());
+  clickToPlay.addEventListener('click', () => {
+    sfx.unlock();
+    input.requestLock();
+  });
   renderer.canvas.addEventListener('click', () => {
+    sfx.unlock();
     if (!input.locked) input.requestLock();
   });
 
@@ -150,7 +161,7 @@ async function main(): Promise<void> {
     'LMB+mouse  swing sword          RMB guard (tap just before a hit = parry)',
     'Mouse5 / F hold+release = stance move   1-4 stance',
     'WASD move  Shift sprint  Space jump  C knee slide (running)',
-    'R reset (solo)  Tab tuning (bots: dummies)  F1 wires  F2 sword debug',
+    'R reset (solo)  Tab tuning (bots: dummies)  F1 wires  F2 sword debug  M mute',
   ].join('\n');
 
   // ---- start: join a room from the URL, else solo
@@ -164,6 +175,7 @@ async function main(): Promise<void> {
       tuning,
       overlay,
       renderer,
+      sfx,
     };
   }
 
@@ -224,7 +236,12 @@ async function main(): Promise<void> {
       }
       const slot = session.localSlot >= 0 ? session.localSlot : 0;
       overlay.update(sim, slot, tuning.sword.gripLength / 2 + tuning.sword.bladeLength);
-      renderer.render(sinceTick / DT_MS, tuning);
+      renderer.fx.handle(sim.drainEvents(), now, renderer.camera.position, sim.tick);
+      renderer.render(sinceTick / DT_MS, tuning, dtMs);
+      sfx.frame(renderer.camera, sim.players.map((p) => {
+        const d = sim.debug[p.slot]!;
+        return p.active ? { pos: d.tipPos, speed: d.tipSpeed } : null;
+      }));
       drawHud(sim, now, dtMs);
     } else {
       stats.textContent = session.status;

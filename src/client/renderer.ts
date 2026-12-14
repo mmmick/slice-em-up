@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { EntityView, PartRole, ShapePart, Sim, Tuning } from '../sim';
+import { Fx } from './fx';
 import { endEffector, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
@@ -20,6 +21,8 @@ export const SLOT_CSS = ['#7fa3e0', '#e07a76', '#86cf80', '#f0d470'];
 
 interface Tracked {
   obj: THREE.Object3D;
+  kind: string;
+  slot: number;
   parts: readonly ShapePart[];
   prevP: THREE.Vector3;
   prevQ: THREE.Quaternion;
@@ -34,6 +37,9 @@ export class Renderer {
   readonly camera: THREE.PerspectiveCamera;
   private readonly sun: THREE.DirectionalLight;
   private tracked = new Map<number, Tracked>();
+  /** every entity id ever drawn (for one-shot effects that must not repeat on rollback rebuilds) */
+  private everSeen = new Set<number>();
+  readonly fx: Fx;
   private followId = -1;
   private localSlot = 0;
 
@@ -77,6 +83,7 @@ export class Renderer {
     sc.left = -12; sc.right = 12; sc.top = 12; sc.bottom = -12; sc.near = 1; sc.far = 40;
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.sun.target);
+    this.fx = new Fx(this.scene);
 
     const grid = new THREE.GridHelper(80, 40, 0x4a5243, 0x56604d);
     grid.position.y = 0.003;
@@ -105,6 +112,8 @@ export class Renderer {
   clear(): void {
     for (const t of this.tracked.values()) this.disposeObj(t.obj);
     this.tracked.clear();
+    this.everSeen.clear();
+    this.fx.reset();
   }
 
   /** Shift current -> previous and read the sim's current entity transforms. */
@@ -128,9 +137,18 @@ export class Renderer {
         const obj = this.buildObject(e);
         const p = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
         const q = new THREE.Quaternion(e.rot.x, e.rot.y, e.rot.z, e.rot.w);
-        t = { obj, parts: e.parts, prevP: t ? t.curP.clone() : p.clone(), prevQ: t ? t.curQ.clone() : q.clone(), curP: p, curQ: q };
+        t = { obj, kind: e.kind, slot: e.slot, parts: e.parts, prevP: t ? t.curP.clone() : p.clone(), prevQ: t ? t.curQ.clone() : q.clone(), curP: p, curQ: q };
         this.tracked.set(e.id, t);
         this.scene.add(obj);
+        if (!this.everSeen.has(e.id)) {
+          this.everSeen.add(e.id);
+          // freshly severed flesh bleeds from its cut face
+          const vis = e.parts[0]?.vis;
+          const cut = vis?.cuts[vis.cuts.length - 1];
+          if (e.kind === 'body' && vis && cut) {
+            this.fx.addDrip(obj, new THREE.Vector3(cut.point.x - vis.off.x, cut.point.y - vis.off.y, cut.point.z - vis.off.z), performance.now());
+          }
+        }
         continue;
       }
       t.prevP.copy(t.curP);
@@ -146,13 +164,31 @@ export class Renderer {
     }
   }
 
-  render(alpha: number, tuning: Tuning): void {
+  render(alpha: number, tuning: Tuning, dtMs = 16): void {
     const a = Math.min(1, Math.max(0, alpha));
-    for (const t of this.tracked.values()) {
+    const now = performance.now();
+    const sw = tuning.sword;
+    const baseY = sw.gripLength / 2 + 0.024 + 0.08;
+    const tipY = sw.gripLength / 2 + 0.024 + sw.bladeLength;
+    const swords = new Set<number>();
+    for (const [id, t] of this.tracked) {
       t.obj.position.lerpVectors(t.prevP, t.curP, a);
       t.obj.quaternion.slerpQuaternions(t.prevQ, t.curQ, a);
+      if (t.kind === 'sword') {
+        swords.add(id);
+        this.fx.swordFrame(id, t.obj, baseY, tipY, now, 0xffffff);
+      }
     }
+    this.fx.pruneTrails(swords);
+    this.fx.update(dtMs, now);
     this.updateCamera(a, tuning);
+    const sh = this.fx.takeShake(dtMs / 1000);
+    if (sh > 0) {
+      const k = sh * sh * 0.05;
+      this.camera.position.x += (Math.random() - 0.5) * k;
+      this.camera.position.y += (Math.random() - 0.5) * k;
+      this.camera.position.z += (Math.random() - 0.5) * k;
+    }
     this.renderer.render(this.scene, this.camera);
   }
 

@@ -2,7 +2,7 @@
 // Poses are in PLAYER-LOCAL space: x = right, y = up (relative to the pelvis), z = forward.
 import { dcos, dsin } from './dmath';
 import type { Tuning } from './tuning';
-import { add, lerp, norm, sub, v3, type V3 } from './vec';
+import { add, lerp, norm, scale, sub, v3, type V3 } from './vec';
 
 /** InputFrame.btn bits */
 export const BTN = {
@@ -81,9 +81,14 @@ export function powerPose(stance: number, phase: 'charge' | 'release', tick: num
   if (phase === 'charge') return { hand: mv.keys[0].hand, axis: norm(mv.keys[0].axis), edge: mv.edge };
   const dur = Math.max(1, mv.ticks / Math.max(0.1, speed));
   const s = smooth(Math.min(1, tick / dur));
-  const [a, b] = s < 0.5 ? [mv.keys[0], mv.keys[1]] : [mv.keys[1], mv.keys[2]];
-  const f = s < 0.5 ? s * 2 : (s - 0.5) * 2;
-  return { hand: lerp(a.hand, b.hand, f), axis: norm(lerp(a.axis, b.axis, f), v3(0, 0, 1)), edge: mv.edge };
+  // quadratic Bezier that passes through key 1 at s = 0.5: velocity stays continuous through the strike
+  const [k0, k1, k2] = mv.keys;
+  const bez = (a: V3, b: V3, c: V3): V3 => {
+    const ctrl = sub(scale(b, 2), scale(add(a, c), 0.5));
+    const u = 1 - s;
+    return add(add(scale(a, u * u), scale(ctrl, 2 * s * u)), scale(c, s * s));
+  };
+  return { hand: bez(k0.hand, k1.hand, k2.hand), axis: norm(bez(k0.axis, k1.axis, k2.axis), v3(0, 0, 1)), edge: mv.edge };
 }
 
 export function powerTicks(stance: number, speed: number): number {

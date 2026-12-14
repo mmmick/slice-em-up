@@ -1,7 +1,7 @@
 // Public surface of the simulation. Nothing in /src/sim may import three, DOM or Node APIs.
 export { Sim, initPhysics, TICK_RATE, DT } from './sim';
 export type {
-  EntityView, EntityKind, ShapeDesc, ShapePart, PartRole, SwordDebug, PlayerView, SimState, SimOptions, VisDesc, VisRef,
+  EntityView, EntityKind, ShapeDesc, ShapePart, PartRole, SwordDebug, PlayerView, SimState, SimOptions, VisDesc, VisRef, SimEvent,
 } from './sim';
 export {
   emptyInput, sanitizeInput, inputsEqual, encodeInput, decodeInput, MOUSE_FIXED, MAX_PLAYERS,

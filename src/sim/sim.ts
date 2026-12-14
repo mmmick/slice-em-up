@@ -182,6 +182,16 @@ export interface SimState {
   readonly js: JsState;
 }
 
+/**
+ * Render/audio events (cuts, clashes, parries, kills). NOT rollback state: a re-simulated tick emits
+ * its events again, so consumers dedupe by (type, tick, place). Buffer is capped; drain it each frame.
+ */
+export type SimEvent =
+  | { t: 'cut'; tick: number; pos: V3; normal: V3; vel: V3; role: PartRole; slot: number; by: number }
+  | { t: 'clash'; tick: number; pos: V3; speed: number; a: number; b: number }
+  | { t: 'parry'; tick: number; pos: V3; slot: number }
+  | { t: 'kill'; tick: number; pos: V3; slot: number; by: number };
+
 export interface SwordDebug {
   targetPos: V3;
   targetRot: Q4;
@@ -288,6 +298,7 @@ export class Sim {
   tuning: Tuning;
   /** Per-slot sword debug info (derived, not part of the rollback state). */
   readonly debug: SwordDebug[] = Array.from({ length: MAX_PLAYERS }, emptyDebug);
+  private events: SimEvent[] = [];
 
   private world: RAPIER.World;
   private readonly rng = new Rng(1);
@@ -318,6 +329,18 @@ export class Sim {
 
   get tick(): number {
     return this.s.tick;
+  }
+
+  /** Events since the last drain (see SimEvent: may repeat after a rollback). */
+  drainEvents(): SimEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  private emit(e: SimEvent): void {
+    this.events.push(e);
+    if (this.events.length > 256) this.events.shift();
   }
 
   /** Entities in stable (creation / id) order. */
@@ -740,7 +763,8 @@ export class Sim {
     if (p.power === 'recover') {
       const rec = Math.max(1, Math.round(m.recoverSeconds * TICK_RATE));
       const end = powerPose(p.powerStance, 'release', 1e9, m.powerSpeed);
-      return blendPose(end, base, Math.min(1, p.powerTicks / rec));
+      const f = Math.min(1, p.powerTicks / rec);
+      return blendPose(end, base, f * f * (3 - 2 * f)); // ease in/out: no snap back to the stance
     }
     return base;
   }
@@ -830,6 +854,7 @@ export class Sim {
     this.s.tick++;
 
     this.processParries(pre);
+    this.processClashes(pre);
     this.processCuts(pre);
     this.processRespawns();
     this.syncEntities();
@@ -1101,10 +1126,11 @@ export class Sim {
     }
 
     // ---- sword + arms
-    const strength = (stunned ? 0.2 : 1) * (p.power === 'release' ? M.powerBoost : 1);
+    const phaseMul = p.power === 'release' ? M.powerBoost : p.power === 'recover' ? M.recoverStrength : 1;
+    const strength = (stunned ? 0.2 : 1) * phaseMul;
     const target = this.stepSword(p, { x: pp.x, y: pp.y, z: pp.z }, pose, strength);
     if (target && torso) {
-      const armTorque = B.armMaxTorque * (stunned ? 0.3 : 1) * (p.power === 'release' ? M.powerBoost : 1);
+      const armTorque = B.armMaxTorque * (stunned ? 0.3 : 1) * phaseMul;
       for (const [side, upB, foreB, gripY] of [[1, 'upperArmL', 'forearmL', GRIP_L], [-1, 'upperArmR', 'forearmR', GRIP_R]] as const) {
         const upper = bones.get(upB);
         if (!upper) continue;
@@ -1365,9 +1391,37 @@ export class Sim {
         a.power = 'idle';
         const away = norm(add(scale(norm(va), -1), v3(0, 0.6, 0)), v3(0, 1, 0));
         this.body(as).applyImpulse(scale(away, M.parryImpulse), true);
+        this.emit({ t: 'parry', tick: this.s.tick, pos: hitPt, slot: d.slot });
         d.parries++;
         d.guardStart = -1000; // one parry per press
         break;
+      }
+    }
+  }
+
+  /** Blade-on-sword contacts at speed: events only (sparks / clang), no gameplay effect. */
+  private processClashes(pre: (PreStep | null)[]): void {
+    const P = this.s.players;
+    for (let i = 0; i < P.length; i++) {
+      const pa = P[i]!, va = pre[i];
+      if (!pa.active || !va) continue;
+      const sa = this.byId.get(pa.swordEnt);
+      if (!sa) continue;
+      const blade = this.world.getCollider(sa.colliders[2]!);
+      for (let j = 0; j < P.length; j++) {
+        const pb = P[j]!, vb = pre[j];
+        if (j === i || !pb.active || !vb) continue;
+        const sb = this.byId.get(pb.swordEnt);
+        if (!sb) continue;
+        // blade i vs every collider of sword j; for blade-on-blade only report once (i < j)
+        for (let k = 0; k < sb.colliders.length; k++) {
+          if (k === 2 && j < i) continue;
+          const pts = this.bladeContacts(blade, this.world.getCollider(sb.colliders[k]!));
+          if (!pts.length) continue;
+          const speed = len(sub(Sim.velAt(va, pts[0]!), Sim.velAt(vb, pts[0]!)));
+          if (speed > 2.5) this.emit({ t: 'clash', tick: this.s.tick, pos: pts[0]!, speed, a: i, b: j });
+          break;
+        }
       }
     }
   }
@@ -1417,6 +1471,7 @@ export class Sim {
           const victim = this.s.players[e.slot];
           if (e.bone && BONE[e.bone].vital && e.attached && victim?.alive) {
             this.kill(victim, p.slot);
+            this.emit({ t: 'cut', tick: this.s.tick, pos: pt, normal: axis, vel: rel, role: 'body', slot: e.slot, by: p.slot });
             this.body(e).applyImpulse(scale(axis, speed * 2), true);
             cuts++;
           } else {
@@ -1547,6 +1602,10 @@ export class Sim {
       else this.addJoint(j.kind, other, pc.ent, j.la, moved);
     }
 
+    // event at the middle of the cut face (target origin projected onto the plane)
+    const n = plane.normal;
+    const mid = sub(tPos, scale(n, dot(sub(tPos, plane.point), n)));
+    this.emit({ t: 'cut', tick: this.s.tick, pos: mid, normal: n, vel: bladeVel, role, slot: isBody ? e.slot : -1, by: attacker });
     if (isBody) this.afterBodyCut(e, attacker);
     return true;
   }
@@ -1584,6 +1643,8 @@ export class Sim {
   }
 
   private kill(v: PlayerState, attacker: number): void {
+    const pe = this.byId.get(v.pelvisEnt);
+    this.emit({ t: 'kill', tick: this.s.tick, pos: pe ? pe.pos : v3(), slot: v.slot, by: attacker });
     v.alive = false;
     v.respawnTicks = Math.max(1, Math.round(this.tuning.combat.respawnSeconds * TICK_RATE));
     v.deaths++;

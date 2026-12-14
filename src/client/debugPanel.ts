@@ -77,6 +77,7 @@ const RANGES: Record<string, Range> = {
   'cutting.minLimbFraction': [0.01, 0.45],
 
   'moves.idleReturn': [0, 10],
+  'moves.recoverStrength': [0.1, 1.5],
   'moves.sprintMul': [1, 3],
   'moves.jumpSpeed': [0, 10],
   'moves.jumpCooldown': [0, 3],

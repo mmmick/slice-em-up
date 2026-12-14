@@ -20,6 +20,9 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | M5 cutting fix: edge assist + wrist roll, speed-scaled edge tolerance, blade-plane cuts, ghosted pieces, contact-point bug | done, **not playtested** | headless swing sweeps (cuts up, flat rejects down) |
 | M5 hi-res models: fighters (gi/hakama/headband), round bamboo w/ nodes, crates, straight blade + tsuba + wrapped grip, hands/feet, env lighting | done | Node frame check (≤4 mm vs hulls), browser screenshots |
 | LMB swing smoothing: swing point chases mouse aim (critically damped, capped speed/accel); sword PD ζ 0.85→1 | done, **not playtested** | edge-to-edge flick tip 40→14 m/s, velocity reversals 2-4→0 |
+| Power moves: Bezier through keys (no mid-strike kink), powerSpeed 0.6, eased + weaker recovery (`recoverStrength`) | done, **not playtested** | strikes 42-54 → 22-28 m/s, no recovery whip |
+| FX: sim events (cut/clash/parry/kill) → blood/chip/spark particles, ground blood splats, stump drips, sword trails, camera shake | done | browser screenshots |
+| Procedural audio: swoosh by tip speed, cut (flesh/bamboo/wood), steel clash/parry, kill; M = mute | done, not heard by a human | browser (AudioContext running, no errors) |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -103,6 +106,11 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   simple hulls (bamboo 8-gon equal-area, bones = boxes / 8-sided cylinders). Smooth normals on skin (hard edges
   > ~44°), flat cut faces, vertex colours from template coords (gi/obi/hakama/skin/hair/headband, bamboo nodes).
   Hands/feet are render-only extras at the piece holding the `end` tag. Sword visual is built from collider dims.
+- `Sim.drainEvents()` — render/audio events, NOT rollback state (re-simulated ticks re-emit; `Fx.handle`
+  dedupes by type+tick+place, clashes throttled per sword pair, events > 30 ticks old dropped). Buffer capped 256.
+- `src/client/fx.ts` — instanced particles, blood decals, drips (new body pieces with a cut, once per entity id),
+  sword trails (interpolated blade base/tip samples, additive ribbon, visible above ~5 m/s), camera shake.
+- `src/client/audio.ts` — WebAudio synth; unlocked on the click-to-play gesture; positional (camera = listener).
 - `src/sim/slicer.ts` — convex mesh plane slicer on plain arrays: clip triangles, cap with sorted
   intersection ring (collinear points dropped), `fixConvexWinding`. MeshData.capStart marks cut-face tris.
 - `src/net/rollback.ts` — GGPO core: actual inputs per tick/slot, prediction = repeat last input
@@ -228,7 +236,9 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   (tick) => Partial<InputFrame>` hook for automated browser checks.
 - 2026-12-14: user: LMB swings "too quick and wobbly, should look closer to proper swings". Swing follower
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
-- Out of scope still: sound, menus beyond the tiny lobby bar.
+- 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
+  blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow. PROTOCOL 6.
+- Out of scope still: menus beyond the tiny lobby bar.
 
 ---
 
