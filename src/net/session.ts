@@ -11,7 +11,7 @@ import {
 } from '../sim';
 import { RollbackSession } from './rollback';
 
-export const PROTOCOL = 9; // bump whenever the sim changes: old builds must not join
+export const PROTOCOL = 10; // bump whenever the sim changes: old builds must not join
 export const INPUT_DELAY = 2;
 const HOST_MAX_ROLLBACK = 15;
 const GUEST_MAX_ROLLBACK = 24;
@@ -127,7 +127,7 @@ export class NetSession {
     this.tuning = tuning;
     this.transport = transport;
     if (role !== 'guest') {
-      this.rb = new RollbackSession(new Sim(tuning, { seed: opts.seed ?? 1, players: [0], bots: role === 'solo' }));
+      this.rb = new RollbackSession(new Sim(tuning, { seed: opts.seed ?? 1, players: [0], bots: true }));
       this.localSlot = 0;
       for (let t = 0; t < INPUT_DELAY; t++) this.rb.setInput(0, t, emptyInput());
       this.lastFilled[0] = Infinity; // slot 0 is always the host
@@ -227,7 +227,11 @@ export class NetSession {
   }
 
   private freeSlot(): number {
-    for (let s = 1; s < MAX_PLAYERS; s++) if (!this.slotOwner[s] && !this.sim?.players[s]?.active) return s;
+    // dummies' slots count as free: the join command evicts them
+    for (let s = 1; s < MAX_PLAYERS; s++) {
+      const p = this.sim?.players[s];
+      if (!this.slotOwner[s] && !(p?.active && !p.bot)) return s;
+    }
     return -1;
   }
 

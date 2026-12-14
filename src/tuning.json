@@ -170,6 +170,7 @@
   },
   "bots": {
     "count": 1,
+    "online": 0,
     "approach": 1,
     "block": 1,
     "parry": 0,

@@ -30,6 +30,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Unit tests (`npm test`) in CI; pure templates split into `src/client/templates.ts` (no DOM) | done | CI |
 | Scenery (render-only, `src/client/scenery.ts`): gradient sky + sun glow, far ground, fogged hills, grass tufts, cherry trees, torii at z=13.5, falling petals | done | screenshots |
 | Attacking dummies mix free LMB slashes (4 patterns: wind-up then committed cut, `BOT_SLASHES`) with power moves | done | headless: 7 kills/min on an idle player |
+| Dummies online: host sims allow bots; they fill free slots while the host is alone (or always with `bots.online`); a joining human evicts the dummy in their slot (`freeSlot` treats bot slots as free); bots target the nearest human | done | nettest with 3 attacking bots online: 0 desyncs |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -50,7 +51,7 @@ Known gaps / ideas (not requested yet — ask before doing):
   with 4 players (was 762 before the 8-sided bamboo hulls; bamboo hulls are a big part). Optimise if MP stutters.
 - Determinism only verified Chrome + Node (Windows x64, Linux CI). Firefox/Safari/ARM untested.
 - No TURN relay (strict NATs can fail), no host migration, host tuning change = brief resync hitch.
-- Dummies are solo only; MP has no bots. No sound/art/menus (out of scope per brief).
+- Bots only pick the nearest human; they never fight each other. No sound/art/menus (out of scope per brief).
 - Slicer/moves unit tests live only as scratch scripts; consider adding them to CI.
 
 ## Controls

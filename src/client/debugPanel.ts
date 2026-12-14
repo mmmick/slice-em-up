@@ -127,6 +127,7 @@ const RANGES: Record<string, Range> = {
 
   'cutting.cutSpeedThreshold': [0, 30],
   'camera.slowmoScale': [0.05, 1],
+  'bots.online': [0, 1, 1],
   'camera.slowmoSeconds': [0, 3],
   'bamboo.regrowSeconds': [1, 120],
   'bamboo.debrisSeconds': [2, 300],
@@ -195,7 +196,7 @@ export class DebugPanel {
       this.flash('copied to clipboard');
     });
     actionsFolder.addButton({ title: 'Reset scene (R, solo only)' }).on('click', actions.reset);
-    actionsFolder.addButton({ title: 'Reset dummies (solo)' }).on('click', actions.resetBots);
+    actionsFolder.addButton({ title: 'Reset dummies' }).on('click', actions.resetBots);
     this.pane.on('change', () => actions.changed());
   }
 

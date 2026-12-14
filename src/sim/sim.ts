@@ -657,7 +657,9 @@ export class Sim {
 
   private joinPlayer(slot: number): void {
     const p = this.s.players[slot];
-    if (!p || p.active) return;
+    if (!p) return;
+    if (p.active && p.bot) this.removeRagdoll(slot); // a human takes over a dummy's slot
+    else if (p.active) return;
     Object.assign(p, this.blankPlayer(slot));
     p.active = true;
     this.spawnRagdoll(p);
@@ -980,16 +982,28 @@ export class Sim {
   }
 
   /** Solo: keep `bots.count` AI dummies in slots 1..3. */
+  /**
+   * Keep `bots.count` AI dummies in free slots 1..3. Online they only stay while the host is alone,
+   * unless `bots.online` is on; a joining human evicts the dummy in their slot.
+   */
   private syncBots(): void {
-    const want = this.s.bots ? Math.max(0, Math.min(MAX_PLAYERS - 1, Math.round(this.tuning.bots.count))) : 0;
-    for (let slot = 1; slot < MAX_PLAYERS; slot++) {
+    const humans = this.s.players.filter((p) => p.active && !p.bot).length;
+    const allowed = this.s.bots && (humans <= 1 || this.tuning.bots.online >= 0.5);
+    const want = allowed ? Math.max(0, Math.min(MAX_PLAYERS - 1, Math.round(this.tuning.bots.count))) : 0;
+    let have = this.s.players.filter((p) => p.active && p.bot).length;
+    for (let slot = MAX_PLAYERS - 1; slot >= 1 && have > want; slot--) {
       const p = this.s.players[slot]!;
-      if (slot <= want && !p.active) {
-        this.joinPlayer(slot);
-        p.bot = true;
-      } else if (slot > want && p.active && p.bot) {
+      if (p.active && p.bot) {
         this.leavePlayer(slot);
+        have--;
       }
+    }
+    for (let slot = 1; slot < MAX_PLAYERS && have < want; slot++) {
+      const p = this.s.players[slot]!;
+      if (p.active) continue;
+      this.joinPlayer(slot);
+      p.bot = true;
+      have++;
     }
   }
 
@@ -1375,10 +1389,24 @@ export class Sim {
     if (p.botCd > 0) p.botCd--;
     if (!p.alive) return f;
     const me = this.byId.get(p.pelvisEnt);
-    const target = this.s.players.find((o) => o.active && o.alive && !o.bot);
-    const tp = target ? this.byId.get(target.pelvisEnt) : undefined;
-    if (!me || !target || !tp) return f;
+    if (!me) return f;
     const mePos = this.toWorldOf(me, v3());
+    // nearest living human
+    let target: PlayerState | undefined;
+    let best = Infinity;
+    for (const o of this.s.players) {
+      if (!o.active || !o.alive || o.bot) continue;
+      const oe = this.byId.get(o.pelvisEnt);
+      if (!oe) continue;
+      const d = sub(oe.pos, mePos);
+      const d2 = d.x * d.x + d.z * d.z;
+      if (d2 < best) {
+        best = d2;
+        target = o;
+      }
+    }
+    const tp = target ? this.byId.get(target.pelvisEnt) : undefined;
+    if (!target || !tp) return f;
     const to = sub(this.toWorldOf(tp, v3()), mePos);
     to.y = 0;
     const dist = len(to);
