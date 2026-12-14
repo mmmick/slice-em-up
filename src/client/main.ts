@@ -29,8 +29,19 @@ async function main(): Promise<void> {
 
   const renderer = new Renderer($('app'));
   const sfx = new Sfx();
+  let sfxBroken = false;
+  const sfxFailed = (err: unknown): void => {
+    if (!sfxBroken) console.warn('[audio] disabled after error', err);
+    sfxBroken = true;
+  };
   renderer.fx.onEvent = (e) => {
-    sfx.event(e);
+    if (!sfxBroken) {
+      try {
+        sfx.event(e);
+      } catch (err) {
+        sfxFailed(err);
+      }
+    }
     const me = session.localSlot;
     if (e.t === 'kill' && me >= 0 && (e.by === me || e.slot === me) && tuning.camera.slowmoScale < 1) {
       slowUntil = performance.now() + tuning.camera.slowmoSeconds * 1000;
@@ -381,10 +392,14 @@ async function main(): Promise<void> {
       renderer.fx.handle(sim.drainEvents(), now, renderer.camera.position, sim.tick);
       renderer.render(sinceTick / DT_MS, tuning, dtMs);
       renderer.adapt(now - frameLast);
-      sfx.frame(renderer.camera, sim.players.map((p) => {
-        const d = sim.debug[p.slot]!;
-        return p.active ? { pos: d.tipPos, speed: d.tipSpeed } : null;
-      }));
+      if (!sfxBroken) try {
+        sfx.frame(renderer.camera, sim.players.map((p) => {
+          const d = sim.debug[p.slot]!;
+          return p.active ? { pos: d.tipPos, speed: d.tipSpeed } : null;
+        }));
+      } catch (err) {
+        sfxFailed(err); // audio must never stop the game loop
+      }
       drawHud(sim, now, dtMs);
     } else {
       stats.textContent = session.status;

@@ -12,6 +12,17 @@ interface Swoosh {
 
 const MUTE_KEY = 'slice-em-up.muted';
 
+/** PannerNode position with a fallback for browsers without the AudioParam form. */
+function setPannerPos(p: PannerNode, x: number, y: number, z: number): void {
+  if (p.positionX) {
+    p.positionX.value = x;
+    p.positionY.value = y;
+    p.positionZ.value = z;
+  } else {
+    (p as unknown as { setPosition(x: number, y: number, z: number): void }).setPosition(x, y, z);
+  }
+}
+
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -98,9 +109,7 @@ export class Sfx {
 
   private at(pos: V3): PannerNode {
     const p = this.panner();
-    p.positionX.value = pos.x;
-    p.positionY.value = pos.y;
-    p.positionZ.value = pos.z;
+    setPannerPos(p, pos.x, pos.y, pos.z);
     p.connect(this.master!);
     return p;
   }
@@ -112,15 +121,21 @@ export class Sfx {
     const t = ctx.currentTime;
     const L = ctx.listener;
     const e = camera.matrixWorld.elements;
-    L.positionX.setValueAtTime(e[12]!, t);
-    L.positionY.setValueAtTime(e[13]!, t);
-    L.positionZ.setValueAtTime(e[14]!, t);
-    L.forwardX.setValueAtTime(-e[8]!, t);
-    L.forwardY.setValueAtTime(-e[9]!, t);
-    L.forwardZ.setValueAtTime(-e[10]!, t);
-    L.upX.setValueAtTime(e[4]!, t);
-    L.upY.setValueAtTime(e[5]!, t);
-    L.upZ.setValueAtTime(e[6]!, t);
+    if (L.positionX) {
+      L.positionX.setValueAtTime(e[12]!, t);
+      L.positionY.setValueAtTime(e[13]!, t);
+      L.positionZ.setValueAtTime(e[14]!, t);
+      L.forwardX.setValueAtTime(-e[8]!, t);
+      L.forwardY.setValueAtTime(-e[9]!, t);
+      L.forwardZ.setValueAtTime(-e[10]!, t);
+      L.upX.setValueAtTime(e[4]!, t);
+      L.upY.setValueAtTime(e[5]!, t);
+      L.upZ.setValueAtTime(e[6]!, t);
+    } else {
+      // Firefox: no AudioParams on the listener, only the legacy setters
+      L.setPosition(e[12]!, e[13]!, e[14]!);
+      L.setOrientation(-e[8]!, -e[9]!, -e[10]!, e[4]!, e[5]!, e[6]!);
+    }
     for (let s = 0; s < this.swooshes.length; s++) {
       const w = this.swooshes[s]!;
       const tip = tips[s];
@@ -129,9 +144,13 @@ export class Sfx {
       w.gain.gain.setTargetAtTime(k * k * 0.9, t, 0.03);
       w.filter.frequency.setTargetAtTime(250 + sp * 55, t, 0.03);
       if (tip) {
-        w.panner.positionX.setTargetAtTime(tip.pos.x, t, 0.02);
-        w.panner.positionY.setTargetAtTime(tip.pos.y, t, 0.02);
-        w.panner.positionZ.setTargetAtTime(tip.pos.z, t, 0.02);
+        if (w.panner.positionX) {
+          w.panner.positionX.setTargetAtTime(tip.pos.x, t, 0.02);
+          w.panner.positionY.setTargetAtTime(tip.pos.y, t, 0.02);
+          w.panner.positionZ.setTargetAtTime(tip.pos.z, t, 0.02);
+        } else {
+          setPannerPos(w.panner, tip.pos.x, tip.pos.y, tip.pos.z);
+        }
       }
     }
   }
