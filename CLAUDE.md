@@ -4,6 +4,36 @@ Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (r
 + M3 active-ragdoll fighters with dismemberment + M4 moveset (stances, power moves, guard/parry, impale,
 jump/sprint/knee slide) and solo AI dummies implemented.** Moveset feel not yet playtested.
 
+## Progress
+
+| Milestone | State | Verified by |
+|---|---|---|
+| M1 sword feel (PD sword, mouse aim, posts/box) | done, user approved | user playtest |
+| M2 bamboo + convex slicer (recut, min size) | done | headless, browser |
+| Multiplayer: P2P WebRTC, rollback, 4 slots, spectators, desync resync | done, user approved | nettest, 2 real tabs, live Pages |
+| M3 active ragdoll + dismemberment + limb effects | done | headless duel, console cuts in browser |
+| Camera bob fix (intended yaw + smoothed follow) | done | measured 0 heading sway |
+| M4 moveset: stances 1-4, power moves, guard/parry, impale, jump/sprint/slide | done, **not playtested** | headless tests, browser screenshots |
+| Solo AI dummies (approach/block/parry/attack, reset) | done, **not playtested** | headless + determinism check |
+| Idle sword buzz fix (stable PD, armMassComp 0.3) | done; may have changed sword feel | idle tip 9.3 → 0.01 m/s |
+
+## Next steps
+
+Waiting on user playtest of M4. Likely tuning asks:
+- Power strikes are very fast (chop/rising/sweep tip 44-55 m/s, thrust ~11): `moves.powerBoost`, `moves.powerSpeed`.
+- Parry window fairness (`moves.parryWindow` 0.2 s), stun length, dummy reaction/parry chance.
+- Sword feel after the stable-PD switch (`pd.*`); stance poses (`stance1..4`), guard pose.
+- Mouse5 untested on real hardware (F is the fallback).
+
+Known gaps / ideas (not requested yet — ask before doing):
+- Dead ragdolls have no joint limits (knees/elbows can bend backward); body still yaws ~11° per stride.
+- Rollback cost: 4 ragdolls ≈ 0.76 ms/tick, worst 15-tick rollback ≈ 17 ms, snapshot ~475 KB
+  (bamboo hulls are a big part). Optimise if MP stutters.
+- Determinism only verified Chrome + Node (Windows x64, Linux CI). Firefox/Safari/ARM untested.
+- No TURN relay (strict NATs can fail), no host migration, host tuning change = brief resync hitch.
+- Dummies are solo only; MP has no bots. No sound/art/menus (out of scope per brief).
+- Slicer/moves unit tests live only as scratch scripts; consider adding them to CI.
+
 ## Controls
 
 Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
