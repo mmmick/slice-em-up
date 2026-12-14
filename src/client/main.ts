@@ -442,7 +442,7 @@ arms ${meP.arms}/2${meP.arms === 0 ? ' DISARMED' : meP.arms === 1 ? ' (one-hande
     if (session.ended) {
       banner.style.display = 'block';
       banner.innerHTML = `${session.status}<small>back to solo…</small>`;
-    } else if (me && me.active && !me.alive) {
+    } else if (me && me.active && !me.alive && input.locked) {
       banner.style.display = 'block';
       const by = me.lastKiller >= 0 ? `cut down by P${me.lastKiller + 1}` : '';
       banner.innerHTML = `YOU DIED<small>${by} · respawn in ${(me.respawnTicks / 60).toFixed(1)}s</small>`;

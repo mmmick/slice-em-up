@@ -149,6 +149,7 @@ export class Renderer {
     if (follow >= 0) this.followId = follow;
     // camera heading = the player's intended yaw (smooth), not the wobbling pelvis
     const pl = sim.players[followSlot];
+    this.deadCam = !!pl?.active && !pl.alive;
     if (pl?.active) {
       this.prevYaw = this.curYaw ?? pl.yaw;
       this.curYaw = pl.yaw;
@@ -303,6 +304,9 @@ export class Renderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  private deadCam = false;
+  private orbit = 0;
+
   private updateCamera(alpha: number, tuning: Tuning): void {
     const t = this.tracked.get(this.followId);
     if (!t || this.curYaw === null) return;
@@ -310,6 +314,19 @@ export class Renderer {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastCamTime) / 1000);
     this.lastCamTime = now;
+
+    if (this.deadCam) {
+      // death cam: slow orbit around what's left of you
+      this.orbit += dt * 0.35;
+      this.playerP.lerpVectors(t.prevP, t.curP, alpha);
+      this.camFollow.lerp(this.playerP, 1 - Math.exp(-3 * dt));
+      const a = this.curYaw + Math.PI + this.orbit;
+      const target = new THREE.Vector3(this.camFollow.x + Math.sin(a) * 3.2, Math.max(0.6, this.camFollow.y) + 1.4, this.camFollow.z + Math.cos(a) * 3.2);
+      this.camera.position.lerp(target, 1 - Math.exp(-4 * dt));
+      this.camera.lookAt(this.camFollow.x, this.camFollow.y * 0.5, this.camFollow.z);
+      return;
+    }
+    this.orbit = 0;
 
     // heading: interpolate the intended yaw between ticks (shortest way round)
     let dy = this.curYaw - (this.prevYaw ?? this.curYaw);
