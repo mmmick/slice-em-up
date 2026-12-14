@@ -18,7 +18,6 @@ const SKIN = C(0xd9ad86);
 const HAIR = C(0x1d1712);
 const HAKAMA = C(0x2a2d38);
 const OBI = C(0x15110e);
-const UNDER = C(0xe8e2d4);
 const TABI = C(0xe6e1d6);
 
 type ColorFn = (x: number, y: number, z: number, out: THREE.Color) => void;
@@ -55,12 +54,10 @@ function colorFn(desc: VisDesc, pal: Palette): ColorFn {
         else out.copy(SKIN);
       };
     case 'torso':
-      return (x, y, z, out) => {
-        // gi with a V collar showing the undershirt
-        const collar = z > 0.03 && y > 0.04 && Math.abs(x) < (y - 0.04) * 0.55;
-        const lapel = z > 0.03 && y > 0.0 && Math.abs(Math.abs(x) - (y - 0.0) * 0.55) < 0.018;
-        out.copy(collar ? UNDER : lapel ? C(0xffffff).lerp(team, 0.55) : team);
+      // plain gi, a touch darker toward the waist; skin at the neck (vertex colours can't do crisp collars)
+      return (_x, y, _z, out) => {
         if (y > hl + 0.01) out.copy(SKIN);
+        else out.copy(team).multiplyScalar(0.82 + 0.18 * Math.min(1, (y + hl) / (2 * hl)));
       };
     case 'pelvis':
       return (_x, y, _z, out) => out.copy(y > 0.035 ? OBI : HAKAMA);
@@ -172,6 +169,37 @@ export function coreGeometry(vis: VisRef): THREE.BufferGeometry | null {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.computeVertexNormals();
   return geo;
+}
+
+/** Is a template-frame point kept by every cut of this piece? */
+function keeps(vis: VisRef, x: number, y: number, z: number): boolean {
+  return vis.cuts.every((c) => (x - c.point.x) * c.normal.x + (y - c.point.y) * c.normal.y + (z - c.point.z) * c.normal.z >= 0);
+}
+
+const EYE_GEO = new THREE.SphereGeometry(0.011, 10, 8);
+const EYE_MAT = new THREE.MeshStandardMaterial({ color: 0x15110f, roughness: 0.3 });
+const BROW_GEO = new THREE.BoxGeometry(0.026, 0.006, 0.008);
+
+/** Face details for a head piece (eyes, brows) where the piece still has them. Piece-local. */
+export function faceDetails(vis: VisRef): THREE.Object3D | null {
+  if (vis.desc.t !== 'bone' || vis.desc.bone !== 'head') return null;
+  const g = new THREE.Group();
+  for (const side of [-1, 1]) {
+    const x = side * 0.031, y = 0.012, z = 0.091;
+    if (keeps(vis, x, y, z)) {
+      const eye = new THREE.Mesh(EYE_GEO, EYE_MAT);
+      eye.position.set(x - vis.off.x, y - vis.off.y, z - vis.off.z);
+      eye.scale.set(1, 0.8, 0.5);
+      g.add(eye);
+    }
+    if (keeps(vis, x, y + 0.022, z - 0.004)) {
+      const brow = new THREE.Mesh(BROW_GEO, EYE_MAT);
+      brow.position.set(x - vis.off.x, y + 0.022 - vis.off.y, z - 0.004 - vis.off.z);
+      brow.rotation.z = side * -0.18;
+      g.add(brow);
+    }
+  }
+  return g.children.length ? g : null;
 }
 
 // ---------------------------------------------------------------- hands / feet / sword

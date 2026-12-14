@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
 import { Scenery } from './scenery';
-import { coreGeometry, endEffector, swordPart, visGeometry } from './models';
+import { coreGeometry, endEffector, faceDetails, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
@@ -349,6 +349,8 @@ export class Renderer {
         }));
         mesh.add(bone);
       }
+      const face = part.role === 'head' && !seeThrough ? faceDetails(part.vis) : null;
+      if (face) mesh.add(face);
       return mesh;
     }
     let color = ROLE_COLOR[part.role];
