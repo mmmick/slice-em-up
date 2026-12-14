@@ -50,6 +50,8 @@ export class Renderer {
   private readonly blood = [0, 0, 0, 0];
   /** spawn protection per slot (glow) */
   private readonly protect = [false, false, false, false];
+  /** blade glint: 1 inside the parry window, -1 while stunned, 0 otherwise */
+  private readonly bladeState = [0, 0, 0, 0];
   private readonly steel = new THREE.Color(1, 1, 1);
   private readonly gore = new THREE.Color(0.55, 0.05, 0.04);
 
@@ -151,7 +153,11 @@ export class Renderer {
       this.prevYaw = this.curYaw ?? pl.yaw;
       this.curYaw = pl.yaw;
     }
-    for (const p of sim.players) this.protect[p.slot] = p.active && p.alive && p.protectTicks > 0;
+    const win = Math.max(1, Math.round(sim.tuning.moves.parryWindow * 60));
+    for (const p of sim.players) {
+      this.protect[p.slot] = p.active && p.alive && p.protectTicks > 0;
+      this.bladeState[p.slot] = !p.active || !p.alive ? 0 : p.stunTicks > 0 ? -1 : p.guarding && sim.tick - p.guardStart <= win ? 1 : 0;
+    }
     const seen = new Set<number>();
     const fresh: VisRef[] = [];
     for (const e of sim.entities) {
@@ -259,6 +265,10 @@ export class Renderer {
           const m = blade.material as THREE.MeshStandardMaterial;
           m.color.copy(this.steel).lerp(this.gore, b * 0.85);
           m.roughness = 0.22 + b * 0.4;
+          const st = this.bladeState[t.slot] ?? 0;
+          // parry window: bright glint; stunned: dull blade
+          m.emissive.setRGB(st > 0 ? 0.55 : 0, st > 0 ? 0.6 : 0, st > 0 ? 0.75 : 0);
+          if (st < 0) m.color.multiplyScalar(0.45);
         }
       }
     }
