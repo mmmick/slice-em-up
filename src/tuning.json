@@ -133,7 +133,12 @@
     "oneArmForce": 0.5,
     "getUpSeconds": 1.2,
     "getUpBoost": 3,
-    "reaction": 0
+    "reaction": 0,
+    "jointLimits": 1,
+    "elbowFlex": 2.6,
+    "elbowHyper": 0.17,
+    "kneeFlex": 2.6,
+    "kneeHyper": 0.17
   },
   "props": {
     "boxSize": 0.5,
@@ -144,7 +149,9 @@
     "segments": 4,
     "segmentLength": 0.6,
     "radius": 0.045,
-    "density": 400
+    "density": 400,
+    "regrowSeconds": 12,
+    "debrisSeconds": 25
   },
   "cutting": {
     "cutSpeedThreshold": 6,

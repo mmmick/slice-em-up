@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { EntityView, PartRole, ShapePart, Sim, Tuning } from '../sim';
+import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
 import { endEffector, swordPart, visGeometry } from './models';
 
@@ -23,6 +23,8 @@ interface Tracked {
   obj: THREE.Object3D;
   kind: string;
   slot: number;
+  /** grow-in start (ms) for props that (re)spawn mid-match */
+  grow?: number;
   parts: readonly ShapePart[];
   prevP: THREE.Vector3;
   prevQ: THREE.Quaternion;
@@ -40,6 +42,9 @@ export class Renderer {
   /** every entity id ever drawn (for one-shot effects that must not repeat on rollback rebuilds) */
   private everSeen = new Set<number>();
   readonly fx: Fx;
+  private captures = 0;
+  /** despawned props shrinking away: object + start time */
+  private dying: { obj: THREE.Object3D; t0: number }[] = [];
   private followId = -1;
   private localSlot = 0;
 
@@ -112,6 +117,9 @@ export class Renderer {
   clear(): void {
     for (const t of this.tracked.values()) this.disposeObj(t.obj);
     this.tracked.clear();
+    for (const d of this.dying) this.disposeObj(d.obj);
+    this.dying = [];
+    this.captures = 0;
     this.everSeen.clear();
     this.fx.reset();
   }
@@ -129,6 +137,7 @@ export class Renderer {
       this.curYaw = pl.yaw;
     }
     const seen = new Set<number>();
+    const fresh: VisRef[] = [];
     for (const e of sim.entities) {
       seen.add(e.id);
       let t = this.tracked.get(e.id);
@@ -137,11 +146,15 @@ export class Renderer {
         const obj = this.buildObject(e);
         const p = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
         const q = new THREE.Quaternion(e.rot.x, e.rot.y, e.rot.z, e.rot.w);
+        const fv = e.parts[0]?.vis;
+        if (fv) fresh.push(fv);
         t = { obj, kind: e.kind, slot: e.slot, parts: e.parts, prevP: t ? t.curP.clone() : p.clone(), prevQ: t ? t.curQ.clone() : q.clone(), curP: p, curQ: q };
         this.tracked.set(e.id, t);
         this.scene.add(obj);
         if (!this.everSeen.has(e.id)) {
           this.everSeen.add(e.id);
+          const v0 = e.parts[0]?.vis;
+          if (this.captures > 0 && e.kind === 'prop' && v0 && v0.cuts.length === 0) t.grow = performance.now();
           // freshly severed flesh bleeds from its cut face
           const vis = e.parts[0]?.vis;
           const cut = vis?.cuts[vis.cuts.length - 1];
@@ -158,10 +171,14 @@ export class Renderer {
     }
     for (const [id, t] of this.tracked) {
       if (!seen.has(id)) {
-        this.disposeObj(t.obj);
+        // debris despawn: shrink away instead of popping (cut pieces are replaced, not despawned:
+        // their parent id simply vanishes while the halves appear, so only shrink uncut-looking ends)
+        if (t.kind === 'prop' && this.captures > 0 && !this.replacedByCut(t, fresh)) this.dying.push({ obj: t.obj, t0: performance.now() });
+        else this.disposeObj(t.obj);
         this.tracked.delete(id);
       }
     }
+    this.captures++;
   }
 
   render(alpha: number, tuning: Tuning, dtMs = 16): void {
@@ -180,6 +197,22 @@ export class Renderer {
       }
     }
     this.fx.pruneTrails(swords);
+    for (const t of this.tracked.values()) {
+      if (t.grow === undefined) continue;
+      const k = Math.min(1, (now - t.grow) / 900);
+      const e = 1 - (1 - k) * (1 - k) * (1 - k);
+      t.obj.scale.set(0.3 + 0.7 * e, e, 0.3 + 0.7 * e);
+      if (k >= 1) t.grow = undefined;
+    }
+    this.dying = this.dying.filter((d) => {
+      const k = (now - d.t0) / 500;
+      if (k >= 1) {
+        this.disposeObj(d.obj);
+        return false;
+      }
+      d.obj.scale.setScalar(1 - k * k);
+      return true;
+    });
     this.fx.update(dtMs, now);
     this.updateCamera(a, tuning);
     const sh = this.fx.takeShake(dtMs / 1000);
@@ -228,6 +261,13 @@ export class Renderer {
     }
     this.sun.position.set(p.x + 6, 12, p.z + 4);
     this.sun.target.position.set(p.x, 0, p.z);
+  }
+
+  /** A prop that vanished because it was sliced: a piece created this capture extends its cut history. */
+  private replacedByCut(t: Tracked, fresh: VisRef[]): boolean {
+    const pv = t.parts[0]?.vis;
+    if (!pv) return false;
+    return fresh.some((nv) => nv.desc === pv.desc && nv.cuts.length === pv.cuts.length + 1 && pv.cuts.every((c, i) => nv.cuts[i] === c));
   }
 
   private buildObject(e: EntityView): THREE.Object3D {

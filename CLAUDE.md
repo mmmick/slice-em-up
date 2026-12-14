@@ -23,6 +23,8 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Power moves: Bezier through keys (no mid-strike kink), powerSpeed 0.6, eased + weaker recovery (`recoverStrength`) | done, **not playtested** | strikes 42-54 → 22-28 m/s, no recovery whip |
 | FX: sim events (cut/clash/parry/kill) → blood/chip/spark particles, ground blood splats, stump drips, sword trails, camera shake | done | browser screenshots |
 | Procedural audio: swoosh by tip speed, cut (flesh/bamboo/wood), steel clash/parry, kill; M = mute | done, not heard by a human | browser (AudioContext running, no errors) |
+| Joint limits: elbows [-elbowFlex, elbowHyper], knees [-kneeHyper, kneeFlex] (revolute setLimits); IK hinge normal from the pole frame (no 180° flips); Waki wind-up pulled in | done | live elbow range ±180° → -161..33° |
+| Bamboo/crate regrow (`bamboo.regrowSeconds`) + debris despawn (`debrisSeconds`, oldest first near maxEntities); client grow-in / shrink-out | done | 6000-tick run returns to the full grove |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -38,7 +40,7 @@ Waiting on user playtest of M4 + M5. Likely tuning asks:
 - Mouse5 untested on real hardware (F is the fallback).
 
 Known gaps / ideas (not requested yet — ask before doing):
-- Dead ragdolls have no joint limits (knees/elbows can bend backward); body still yaws ~11° per stride.
+- Shoulders/hips/neck/waist are unlimited ball joints. Body still yaws ~11° per stride.
 - Rollback cost: 4 ragdolls ≈ 0.76 ms/tick, worst 15-tick rollback ≈ 17 ms, serialized state ~685 KB
   with 4 players (was 762 before the 8-sided bamboo hulls; bamboo hulls are a big part). Optimise if MP stutters.
 - Determinism only verified Chrome + Node (Windows x64, Linux CI). Firefox/Safari/ARM untested.
@@ -193,6 +195,11 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - Pieces become convex-hull bodies (density kept), get velocity + separation; blade keeps
   (1 − cutDrag) of its pre-step velocity. Pieces with volume ≥ 2·minPieceVolume stay cuttable. ≤3 cuts
   per sword per tick, capped by cutting.maxEntities.
+- Spawn groups (`JsState.groups`, immutable records): each bamboo stalk / crate. Entities keep `stalk` = group id
+  while in place, -1 once debris. First cut sets `cutTick`; after regrowSeconds the group's leftovers are removed
+  and it respawns. Debris (dynamic props with stalk -1) despawns after debrisSeconds.
+- Revolute limits must be set with `RevoluteImpulseJoint.setLimits` after creation (JointData.limits was ignored).
+  Angle = relative rotation of the two bodies about their shared local X (0 = straight limb).
 - Bamboo: 4 groves × stalksPerGrove stalks × segments, all fixed. Cutting a rooted segment keeps the
   lower piece fixed and makes everything above dynamic.
 - Body parts are cut by the same rule; each piece must keep ≥ minLimbFraction of the part's volume
@@ -237,7 +244,7 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - 2026-12-14: user: LMB swings "too quick and wobbly, should look closer to proper swings". Swing follower
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
-  blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow. PROTOCOL 6.
+  blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow. PROTOCOL 7.
 - Out of scope still: menus beyond the tiny lobby bar.
 
 ---

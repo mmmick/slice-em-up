@@ -72,7 +72,7 @@ interface EntityState {
   mesh: MeshData | null;
   cuttable: boolean;
   density: number;
-  /** bamboo stalk id / segment index, -1 if none */
+  /** spawn group (bamboo stalk / box) id while still "in place", -1 for debris; segment index */
   stalk: number;
   seg: number;
   /** ragdoll bone this piece belongs to ('' for non-body) */
@@ -83,6 +83,8 @@ interface EntityState {
   tip: V3 | null;
   /** still connected to its owner's pelvis through joints */
   attached: boolean;
+  /** tick the entity was created (debris despawn) */
+  born: number;
   /** fresh cut piece: ignores sword `ghostSlot` until tick `ghostUntil` (lets the blade follow through) */
   ghostUntil: number;
   ghostSlot: number;
@@ -163,10 +165,23 @@ interface PlayerState {
 
 export type PlayerView = Readonly<PlayerState>;
 
+/** A respawnable prop (bamboo stalk / crate). Immutable: replaced when it changes. */
+interface SpawnGroup {
+  id: number;
+  type: 'bamboo' | 'box';
+  x: number;
+  z: number;
+  yaw: number;
+  /** tick it was first cut since (re)growing, -1 = intact */
+  cutTick: number;
+}
+
 interface JsState {
   tick: number;
   nextId: number;
   nextStalk: number;
+  /** replaced (never mutated) when a group changes */
+  groups: SpawnGroup[];
   rng: number;
   entities: EntityState[];
   players: PlayerState[];
@@ -271,7 +286,7 @@ function pdAcc(err: V3, vrel: V3, freq: number, zeta: number): V3 {
 }
 
 /** Two-bone IK with only sqrt: returns elbow/knee and the (reach-clamped) end point. */
-function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mid: V3; end: V3 } {
+function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mid: V3; end: V3; normal: V3 } {
   const d = sub(target, root);
   const dir = norm(d, v3(0, -1, 0));
   let dist = len(d);
@@ -281,7 +296,8 @@ function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mi
   const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
   let perp = sub(pole, scale(dir, dot(pole, dir)));
   perp = norm(perp, Math.abs(dir.y) < 0.9 ? v3(0, -1, 0) : v3(0, 0, -1));
-  return { mid: add(add(root, scale(dir, a)), scale(perp, h)), end: add(root, scale(dir, dist)) };
+  // bend-plane normal from the pole frame: never flips sign as the limb passes straight
+  return { mid: add(add(root, scale(dir, a)), scale(perp, h)), end: add(root, scale(dir, dist)), normal: norm(cross(dir, perp)) };
 }
 
 // ---------------------------------------------------------------- Sim
@@ -318,7 +334,7 @@ export class Sim {
     this.world.timestep = DT;
     this.rng.state = opts.seed ?? 1;
     this.s = {
-      tick: 0, nextId: 1, nextStalk: 1, rng: this.rng.state, entities: [], joints: [], bots: opts.bots ?? false,
+      tick: 0, nextId: 1, nextStalk: 1, groups: [], rng: this.rng.state, entities: [], joints: [], bots: opts.bots ?? false,
       players: Array.from({ length: MAX_PLAYERS }, (_, slot) => this.blankPlayer(slot)),
     };
     this.buildLevel();
@@ -463,7 +479,7 @@ export class Sim {
     const p = b.translation(), r = b.rotation();
     const e: EntityState = {
       slot: -1, mesh: null, cuttable: false, density: 0, stalk: -1, seg: -1, bone: '', end: '', tip: null, attached: false,
-      ghostUntil: 0, ghostSlot: -1,
+      ghostUntil: 0, ghostSlot: -1, born: this.s.tick,
       ...fields,
       id: this.s.nextId++,
       pos: { x: p.x, y: p.y, z: p.z },
@@ -518,6 +534,14 @@ export class Sim {
     const data = kind === 'hinge' ? RAPIER.JointData.revolute(la, lb, AXIS_X) : RAPIER.JointData.spherical(la, lb);
     const j = this.world.createImpulseJoint(data, this.body(a), this.body(b), true);
     j.setContactsEnabled(false);
+    const lim = this.tuning.body;
+    if (kind === 'hinge' && lim.jointLimits >= 0.5) {
+      // angle = rotation of b relative to a about their shared local X (0 = same orientation = straight
+      // limb). Elbows flex negative about the arm-plane normal, knees positive about the body's left.
+      const elbow = b.bone.startsWith('forearm');
+      (j as RAPIER.RevoluteImpulseJoint).setLimits(
+        elbow ? -lim.elbowFlex : -lim.kneeHyper, elbow ? lim.elbowHyper : lim.kneeFlex);
+    }
     this.s.joints = [...this.s.joints, { h: j.handle, a: a.id, b: b.id, kind, la, lb }];
   }
 
@@ -547,31 +571,75 @@ export class Sim {
         { shape, offset: v3(), role: 'post' }, GROUPS_WORLD);
     }
 
-    const s = t.props.boxSize / 2;
-    const bm = boxMesh(s, s, s);
-    const boxDensity = t.props.boxMass / meshVolume(bm);
-    const boxVis: VisRef = { desc: { t: 'box', hx: s, hy: s, hz: s }, cuts: [], off: v3() };
-    this.meshBody(bm, v3(0.8, s, -1.4), IDENTITY, false, boxDensity, { role: 'box', groups: GROUPS_PROP, vis: boxVis });
-    this.meshBody(bm, v3(-1.0, s, 1.1), yawQuat(0.5), false, boxDensity, { role: 'box', groups: GROUPS_PROP, vis: boxVis });
+    const groups: SpawnGroup[] = [
+      { id: this.s.nextStalk++, type: 'box', x: 0.8, z: -1.4, yaw: 0, cutTick: -1 },
+      { id: this.s.nextStalk++, type: 'box', x: -1.0, z: 1.1, yaw: 0.5, cutTick: -1 },
+    ];
+    for (const [gx, gz] of [[3.4, 3.4], [-3.4, 3.4], [3.4, -3.4], [-3.4, -3.4]] as const) {
+      for (let i = 0; i < Math.max(1, Math.round(t.bamboo.stalksPerGrove)); i++) {
+        const x = gx + this.rng.range(-0.7, 0.7);
+        const z = gz + this.rng.range(-0.7, 0.7);
+        groups.push({ id: this.s.nextStalk++, type: 'bamboo', x, z, yaw: 0, cutTick: -1 });
+      }
+    }
+    this.s.groups = groups;
+    for (const g of groups) this.spawnGroup(g);
+  }
 
+  /** Build a bamboo stalk (fixed segments) or a crate for a spawn group. */
+  private spawnGroup(g: SpawnGroup): void {
+    const t = this.tuning;
+    if (g.type === 'box') {
+      const s = t.props.boxSize / 2;
+      const bm = boxMesh(s, s, s);
+      const vis: VisRef = { desc: { t: 'box', hx: s, hy: s, hz: s }, cuts: [], off: v3() };
+      this.meshBody(bm, v3(g.x, s, g.z), g.yaw === 0 ? IDENTITY : yawQuat(g.yaw), false, t.props.boxMass / meshVolume(bm),
+        { role: 'box', groups: GROUPS_PROP, vis, stalk: g.id, seg: 0 });
+      return;
+    }
     const b = t.bamboo;
     const segs = Math.max(1, Math.round(b.segments));
     // simple 8-sided hull with the same cross-section area as the round visual
     const SIDES = 8;
     const hullR = b.radius * Math.sqrt(PI / (SIDES / 2 * dsin(TAU / SIDES)));
     const segMesh = cylinderMesh(hullR, b.segmentLength / 2, SIDES);
-    const segVis: VisRef = { desc: { t: 'bamboo', r: b.radius, hh: b.segmentLength / 2 }, cuts: [], off: v3() };
-    for (const [gx, gz] of [[3.4, 3.4], [-3.4, 3.4], [3.4, -3.4], [-3.4, -3.4]] as const) {
-      for (let i = 0; i < Math.max(1, Math.round(b.stalksPerGrove)); i++) {
-        const x = gx + this.rng.range(-0.7, 0.7);
-        const z = gz + this.rng.range(-0.7, 0.7);
-        const stalk = this.s.nextStalk++;
-        for (let k = 0; k < segs; k++) {
-          const y = (k + 0.5) * b.segmentLength + k * 0.002;
-          this.meshBody(segMesh, v3(x, y, z), IDENTITY, true, b.density, { role: 'bamboo', groups: GROUPS_PROP, stalk, seg: k, vis: segVis });
-        }
-      }
+    const vis: VisRef = { desc: { t: 'bamboo', r: b.radius, hh: b.segmentLength / 2 }, cuts: [], off: v3() };
+    for (let k = 0; k < segs; k++) {
+      const y = (k + 0.5) * b.segmentLength + k * 0.002;
+      this.meshBody(segMesh, v3(g.x, y, g.z), IDENTITY, true, b.density, { role: 'bamboo', groups: GROUPS_PROP, stalk: g.id, seg: k, vis });
     }
+  }
+
+  /** Regrow cut stalks / crates after a while; despawn old debris (and the oldest when near the cap). */
+  private processProps(): void {
+    const b = this.tuning.bamboo;
+    const regrow = Math.max(1, Math.round(b.regrowSeconds * TICK_RATE));
+    const debrisLife = Math.max(1, Math.round(b.debrisSeconds * TICK_RATE));
+    const tick = this.s.tick;
+    let changed = false;
+    const groups = this.s.groups.map((g) => {
+      if (g.cutTick < 0 || tick - g.cutTick < regrow) return g;
+      for (const e of this.s.entities.filter((x) => x.stalk === g.id)) this.removeEntity(e);
+      changed = true;
+      return { ...g, cutTick: -1 };
+    });
+    if (changed) {
+      this.s.groups = groups;
+      for (const g of groups) if (g.cutTick < 0 && !this.s.entities.some((x) => x.stalk === g.id)) this.spawnGroup(g);
+    }
+    const debris = this.s.entities.filter((e) => e.kind === 'prop' && e.stalk < 0 && !this.body(e).isFixed());
+    const over = this.s.entities.length - (this.tuning.cutting.maxEntities - 24);
+    debris.sort((A, B) => A.born - B.born || A.id - B.id);
+    debris.forEach((e, i) => {
+      if (i < over || tick - e.born > debrisLife) this.removeEntity(e);
+    });
+  }
+
+  private markCut(e: EntityState): void {
+    if (e.stalk < 0) return;
+    const i = this.s.groups.findIndex((g) => g.id === e.stalk);
+    if (i < 0 || this.s.groups[i]!.cutTick >= 0) return;
+    this.s.groups = this.s.groups.map((g, k) => (k === i ? { ...g, cutTick: this.s.tick } : g));
   }
 
   // ------------------------------------------------------------ players
@@ -606,12 +674,13 @@ export class Sim {
 
   /** IK pose of an arm reaching for `hand` (world): centres + orientations of upper arm and forearm. */
   private armPose(shoulder: V3, hand: V3, yaw: number, side: 1 | -1) {
-    const { mid: elbow, end } = twoBoneIK(shoulder, hand, UPPER_ARM_LEN, FOREARM_LEN, this.armPole(yaw, side));
+    const { mid: elbow, end, normal } = twoBoneIK(shoulder, hand, UPPER_ARM_LEN, FOREARM_LEN, this.armPole(yaw, side));
     const yu = norm(sub(shoulder, elbow));
     const yf = norm(sub(elbow, end));
-    const left = qRotate(yawQuat(yaw), AXIS_X);
-    // hinge axis = normal of the arm plane (same X on both bones keeps the elbow hinge consistent)
-    const xh = add(cross(yf, yu), scale(left, 0.05));
+    // hinge axis = normal of the arm plane (same X on both bones keeps the elbow hinge consistent).
+    // Taken from the IK pole frame: cross(yf, yu) flipped sign whenever the arm went straight,
+    // which rolled the upper arm 180 degrees and bent the elbow backwards.
+    const xh = normal;
     return {
       elbow, hand: end,
       upper: { pos: scale(add(shoulder, elbow), 0.5), rot: qFromYX(yu, xh) },
@@ -857,6 +926,7 @@ export class Sim {
     this.processClashes(pre);
     this.processCuts(pre);
     this.processRespawns();
+    this.processProps();
     this.syncEntities();
   }
 
@@ -1577,6 +1647,7 @@ export class Sim {
       }
     }
 
+    this.markCut(e);
     if (wasFixed && e.stalk >= 0) {
       for (const o of this.s.entities) {
         if (o.stalk === e.stalk && o.seg > e.seg) {
@@ -1706,6 +1777,7 @@ function copyJs(js: JsState): JsState {
     tick: js.tick,
     nextId: js.nextId,
     nextStalk: js.nextStalk,
+    groups: js.groups,
     rng: js.rng,
     // nested objects inside entities/players are never mutated in place, so shallow copies suffice;
     // the joints array is replaced (never mutated) and its records are immutable
