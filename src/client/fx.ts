@@ -168,6 +168,17 @@ export class Fx {
     }
   }
 
+  /** Petal swirl where a fighter (re)spawns. */
+  spawnPuff(x: number, y: number, z: number): void {
+    for (let i = 0; i < 46; i++) {
+      const a = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * 0.5;
+      const up = 1.5 + Math.random() * 2.5;
+      this.add(1, x + Math.cos(a) * r * 0.4, y - 0.6 + Math.random() * 1.2, z + Math.sin(a) * r * 0.4,
+        Math.cos(a) * r * 2.2, up, Math.sin(a) * r * 2.2, 1.6 + Math.random(), 0.008 + Math.random() * 0.008,
+        Math.random() < 0.7 ? 0xf7c6d3 : 0xffffff);
+    }
+  }
+
   /** Burst of particles from a cut: both ways along the plane normal, swept along the blade motion. */
   private spray(pos: { x: number; y: number; z: number }, n: { x: number; y: number; z: number }, vel: { x: number; y: number; z: number },
     count: number, kind: PKind, colors?: number[]): void {

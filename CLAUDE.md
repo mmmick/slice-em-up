@@ -34,6 +34,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Kill feed (top right), solo hit-stop on flesh cuts (`camera.hitStopMs`), blade-on-post/ground hits (sparks + clank) | done | screenshot |
 | Bone cores: render-only bone/spine cylinder per body piece, clipped by the same cut history, drawn over the red cut face (polygonOffset); blood splats stretch along impact velocity | done | unit test |
 | Tameshigiri combo (client: your cuts within 0.9 s chain, "×N" pop + HUD cuts / best combo), wind ambience | done | |
+| Lobby "Dummies" preset select (Off / Training / Sparring / Duel x3; host picking one also sets bots.online), respawn petal puff, eyes/brows | done | screenshot |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -59,7 +60,7 @@ Known gaps / ideas (not requested yet — ask before doing):
 
 ## Controls
 
-Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
+Lobby bar: Dummies preset (solo / host). M = mute. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
 (mouse tilts/raises it; pressing it ≤ parryWindow before an enemy blade hits = parry). Mouse5 or F =
 stance power move (hold = wind up, release = strike). 1-4 stances (Chudan/Jodan/Gedan/Waki). WASD,
 Q/E turn, Shift sprint, Space jump, C knee slide (while running). Tab panel → bots section + "Reset dummies".

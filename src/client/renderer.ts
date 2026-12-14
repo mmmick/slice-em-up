@@ -158,6 +158,9 @@ export class Renderer {
           this.everSeen.add(e.id);
           const v0 = e.parts[0]?.vis;
           if (this.captures > 0 && e.kind === 'prop' && v0 && v0.cuts.length === 0) t.grow = performance.now();
+          if (this.captures > 0 && e.kind === 'body' && e.bone === 'pelvis' && v0 && v0.cuts.length === 0) {
+            this.fx.spawnPuff(e.pos.x, e.pos.y, e.pos.z);
+          }
           // freshly severed flesh bleeds from its cut face
           const vis = e.parts[0]?.vis;
           const cut = vis?.cuts[vis.cuts.length - 1];

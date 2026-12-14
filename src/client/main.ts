@@ -145,8 +145,47 @@ async function main(): Promise<void> {
       span.textContent = s;
       netEl.append(span);
     };
+    // dummy presets (host / solo only; guests can't change tuning)
+    const dummySelect = (): void => {
+      const presets: Record<string, Partial<typeof tuning.bots>> = {
+        Off: { count: 0 },
+        Training: { count: 1, approach: 1, block: 1, parry: 0, attack: 0 },
+        Sparring: { count: 1, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 2.2, parryChance: 0.5 },
+        'Duel x3': { count: 3, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 1.6, parryChance: 0.6 },
+      };
+      const cur = Object.entries(presets).find(([, p]) => Object.entries(p).every(([k, v]) => tuning.bots[k as keyof typeof tuning.bots] === v))?.[0];
+      const sel = document.createElement('select');
+      sel.title = 'AI dummies';
+      for (const name of Object.keys(presets)) {
+        const o = document.createElement('option');
+        o.value = o.textContent = name;
+        sel.append(o);
+      }
+      if (!cur) {
+        const o = document.createElement('option');
+        o.value = o.textContent = 'Custom';
+        sel.append(o);
+      }
+      sel.value = cur ?? 'Custom';
+      sel.onclick = (e) => e.stopPropagation();
+      sel.onchange = () => {
+        const p = presets[sel.value];
+        if (!p) return;
+        Object.assign(tuning.bots, p);
+        // a host picking dummies wants them in the match with friends too
+        if (session.role === 'host') tuning.bots.online = p.count ? 1 : 0;
+        panel.refresh();
+        session.tuningChanged();
+        sel.blur(); // keep keyboard shortcuts working
+      };
+      const lab = document.createElement('span');
+      lab.textContent = 'Dummies';
+      lab.style.opacity = '0.75';
+      netEl.append(lab, sel);
+    };
     if (session.role === 'solo') {
       text('Solo');
+      dummySelect();
       btn('Host online match', () => {
         const code = newRoomCode();
         history.replaceState(null, '', `#room=${code}&host`);
@@ -156,6 +195,7 @@ async function main(): Promise<void> {
     }
     const link = `${location.origin}${location.pathname}#room=${roomCode}`;
     text(session.role === 'host' ? 'Hosting' : 'Room');
+    if (session.role === 'host') dummySelect();
     const inp = document.createElement('input');
     inp.readOnly = true;
     inp.value = link;
