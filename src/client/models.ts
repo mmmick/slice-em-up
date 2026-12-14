@@ -202,6 +202,65 @@ export function faceDetails(vis: VisRef): THREE.Object3D | null {
   return g.children.length ? g : null;
 }
 
+const LEAF_GEO = (() => {
+  // lanceolate blade, base at the origin, pointing +Y, flat in XY
+  const s = new THREE.Shape();
+  s.moveTo(0, 0);
+  s.quadraticCurveTo(0.024, 0.06, 0.014, 0.15);
+  s.quadraticCurveTo(0.006, 0.2, 0, 0.23);
+  s.quadraticCurveTo(-0.006, 0.2, -0.014, 0.15);
+  s.quadraticCurveTo(-0.024, 0.06, 0, 0);
+  return new THREE.ShapeGeometry(s, 6);
+})();
+const LEAF_MAT = new THREE.MeshStandardMaterial({ color: 0x5f8f34, roughness: 0.7, side: THREE.DoubleSide });
+
+/** Leaf sprays at the top of a bamboo stalk's top segment, if this piece still has its top. */
+export function bambooLeaves(vis: VisRef, seed: number): THREE.Object3D | null {
+  if (vis.desc.t !== 'bamboo') return null;
+  const top = vis.desc.hh;
+  if (!keeps(vis, 0, top - 0.01, 0)) return null;
+  const g = new THREE.Group();
+  let s = seed * 9301 + 49297;
+  const rnd = (): number => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  for (let k = 0; k < 4; k++) {
+    // a short branch, then a drooping fan of leaves at its end
+    const branch = new THREE.Group();
+    branch.position.set(0, top - 0.02 - k * 0.06, 0);
+    branch.rotation.y = (k * 2.4 + rnd()) % (Math.PI * 2);
+    const fan = new THREE.Group();
+    fan.position.set(0.06 + rnd() * 0.05, 0.04, 0);
+    branch.add(fan);
+    for (let i = 0; i < 5; i++) {
+      const leaf = new THREE.Mesh(LEAF_GEO, LEAF_MAT);
+      // tip out and down: yaw around the branch end, pitch past horizontal
+      leaf.rotation.set(1.75 + rnd() * 0.6, -0.9 + (i / 4) * 1.8 + (rnd() - 0.5) * 0.3, 0, 'YXZ');
+      leaf.scale.setScalar(0.8 + rnd() * 0.5);
+      leaf.castShadow = true;
+      fan.add(leaf);
+    }
+    g.add(branch);
+  }
+  g.position.set(-vis.off.x, -vis.off.y, -vis.off.z);
+  return g;
+}
+
+const SAYA_MAT = new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 0.35, metalness: 0.1 });
+/** Empty scabbard hanging at the left hip of an (uncut) pelvis. */
+export function scabbard(vis: VisRef): THREE.Object3D | null {
+  if (vis.desc.t !== 'bone' || vis.desc.bone !== 'pelvis' || !keeps(vis, 0.15, 0.03, 0)) return null;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.85, 0.045), SAYA_MAT);
+  body.position.set(0, -0.32, 0);
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.04, 0.049), new THREE.MeshStandardMaterial({ color: 0xb8963c, metalness: 0.7, roughness: 0.35 }));
+  tip.position.set(0, -0.74, 0);
+  g.add(body, tip);
+  // through the obi at the left hip, tilted back and down
+  g.position.set(0.16 - vis.off.x, 0.04 - vis.off.y, 0.02 - vis.off.z);
+  g.rotation.set(-1.15, 0, 0.12);
+  g.traverse((o) => (o.castShadow = true));
+  return g;
+}
+
 // ---------------------------------------------------------------- hands / feet / sword
 
 /** Fist at a forearm's hand point, foot at a shin's foot point (piece-local). */

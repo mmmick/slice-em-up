@@ -11,7 +11,7 @@ import {
 } from '../sim';
 import { RollbackSession } from './rollback';
 
-export const PROTOCOL = 10; // bump whenever the sim changes: old builds must not join
+export const PROTOCOL = 11; // bump whenever the sim changes: old builds must not join
 export const INPUT_DELAY = 2;
 const HOST_MAX_ROLLBACK = 15;
 const GUEST_MAX_ROLLBACK = 24;

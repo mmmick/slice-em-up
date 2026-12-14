@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
 import { Scenery } from './scenery';
-import { coreGeometry, endEffector, faceDetails, swordPart, visGeometry } from './models';
+import { bambooLeaves, coreGeometry, endEffector, faceDetails, scabbard, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
@@ -196,7 +196,11 @@ export class Renderer {
     this.captures++;
   }
 
+  /** bamboo segments per stalk (from tuning; leaves go on the top one) */
+  private segments = 4;
+
   render(alpha: number, tuning: Tuning, dtMs = 16): void {
+    this.segments = tuning.bamboo.segments;
     const a = Math.min(1, Math.max(0, alpha));
     const now = performance.now();
     const sw = tuning.sword;
@@ -301,6 +305,14 @@ export class Renderer {
     const seeThrough = e.slot >= 0 && e.slot === this.localSlot && e.kind === 'body' && e.attached &&
       (e.bone === 'head' || e.bone === 'torso');
     for (const part of e.parts) group.add(this.buildPart(part, e.slot, seeThrough));
+    const vis = e.parts[0]?.vis;
+    if (vis) {
+      // top segment of a stalk (or a fallen piece cut from one) keeps its leaves
+      const segs = Math.max(1, Math.round(this.segments));
+      const isTop = vis.desc.t === 'bamboo' && e.seg === segs - 1;
+      const extra = isTop ? bambooLeaves(vis, Math.round(Math.abs(vis.cuts[0]?.point.x ?? e.pos.x) * 1000)) : scabbard(vis);
+      if (extra) group.add(extra);
+    }
     if (e.kind === 'body' && e.end && e.tip) {
       const fx = endEffector(e.end);
       if (fx) {

@@ -93,7 +93,7 @@ interface EntityState {
 }
 
 /** Read-only view of an entity for the client. `parts` identity changes => rebuild mesh. */
-export type EntityView = Readonly<Pick<EntityState, 'id' | 'kind' | 'slot' | 'parts' | 'pos' | 'rot' | 'bone' | 'attached' | 'end' | 'tip'>>;
+export type EntityView = Readonly<Pick<EntityState, 'id' | 'kind' | 'slot' | 'parts' | 'pos' | 'rot' | 'bone' | 'attached' | 'end' | 'tip' | 'seg'>>;
 
 type JointKind = 'ball' | 'hinge' | 'grip';
 interface JointRec {
@@ -1723,7 +1723,8 @@ export class Sim {
       };
       const piece = this.meshBody(mesh, pos, tRot, rooted, e.density, {
         kind: e.kind, slot: e.slot, role, groups: groupsOf, ccd: !isBody, vis,
-        stalk: rooted ? e.stalk : -1, seg: rooted ? e.seg : -1,
+        // seg is kept on every piece (render: leaves on the top segment); only rooted ones keep the group
+        stalk: rooted ? e.stalk : -1, seg: e.seg,
         bone: e.bone, end: hasTip ? e.end : '', tip: hasTip ? sub(e.tip!, centre) : null, attached: e.attached,
       });
       if (!piece) {
