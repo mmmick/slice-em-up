@@ -29,6 +29,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Blunt `hit` events (below threshold / flat): thud / tok / knock + chips | done | |
 | Unit tests (`npm test`) in CI; pure templates split into `src/client/templates.ts` (no DOM) | done | CI |
 | Scenery (render-only, `src/client/scenery.ts`): gradient sky + sun glow, far ground, fogged hills, grass tufts, cherry trees, torii at z=13.5, falling petals | done | screenshots |
+| Attacking dummies mix free LMB slashes (4 patterns: wind-up then committed cut, `BOT_SLASHES`) with power moves | done | headless: 7 kills/min on an idle player |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps

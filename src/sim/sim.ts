@@ -160,6 +160,8 @@ interface PlayerState {
   botCd: number;
   botThreat: number;
   botCharge: number;
+  /** free-swing attack in progress: pattern index + 1 (0 = none) */
+  botSlash: number;
   botParry: boolean;
 }
 
@@ -301,6 +303,14 @@ function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mi
   return { mid: add(add(root, scale(dir, a)), scale(perp, h)), end: add(root, scale(dir, dist)), normal: norm(cross(dir, perp)) };
 }
 
+/** Dummy free-swing attacks on the aim disc: [startU, startV, endU, endV]. */
+const BOT_SLASHES: readonly (readonly [number, number, number, number])[] = [
+  [0.85, 0.8, -0.85, -0.7], // kesa-giri: high right to low left
+  [-0.85, 0.8, 0.85, -0.7], // mirrored diagonal
+  [1, 0.15, -1, 0.05], // horizontal
+  [-0.6, -0.85, 0.7, 0.9], // rising
+];
+
 // ---------------------------------------------------------------- Sim
 
 export interface SimOptions {
@@ -388,7 +398,7 @@ export class Sim {
       swordEnt: -1, pelvisEnt: -1, swordKey: '', lastCut: null, gait: 0, fallenTicks: 0, arms: 0, legs: 0,
       stance: 1, prevBtn: 0, guarding: false, guardStart: -1000, guardAngle: 0, guardLift: 0,
       power: 'idle', powerStance: 1, powerTicks: 0, stunTicks: 0, airTicks: 0, jumpCd: 0, slideTicks: 0, parries: 0,
-      bot: false, botCd: 0, botThreat: 0, botCharge: 0, botParry: false,
+      bot: false, botCd: 0, botThreat: 0, botCharge: 0, botSlash: 0, botParry: false,
     };
   }
 
@@ -1395,13 +1405,32 @@ export class Sim {
       const react = Math.max(1, Math.round(B.reactionSeconds * TICK_RATE));
       if (B.parry >= 0.5 && p.botThreat === react && this.rng.next() < B.parryChance) p.botParry = true;
     } else if (B.attack >= 0.5 && dist < 2 && p.botCd === 0) {
-      // wind up a power move, release after ~0.3 s
-      if (p.botCharge === 0) f.stance = 1 + Math.floor(this.rng.next() * 4);
+      if (p.botCharge === 0) {
+        // pick: a free LMB slash (pattern 1..4) or a stance power move (0)
+        p.botSlash = this.rng.next() < 0.6 ? 1 + Math.floor(this.rng.next() * BOT_SLASHES.length) : 0;
+        if (p.botSlash === 0) f.stance = 1 + Math.floor(this.rng.next() * 4);
+      }
       p.botCharge++;
-      if (p.botCharge < 18) f.btn |= BTN.POWER;
-      else {
+      const done = (): void => {
         p.botCharge = 0;
+        p.botSlash = 0;
         p.botCd = Math.round(B.attackCooldown * TICK_RATE * (0.7 + 0.6 * this.rng.next()));
+      };
+      if (p.botSlash > 0) {
+        // wind up to the start of the cut, then drive the aim through it
+        const [u0, v0, u1, v1] = BOT_SLASHES[p.botSlash - 1]!;
+        const wind = 16, strike = 8;
+        const [tu, tv] = p.botCharge <= wind ? [u0, v0] : [u1, v1];
+        const steps = p.botCharge <= wind ? 4 : 2;
+        const sens = Math.max(1e-5, this.tuning.aim.sensitivity);
+        f.btn |= BTN.SWING;
+        f.aimDX = Math.round((((tu - p.aimU) / steps) / sens) * MOUSE_FIXED);
+        f.aimDY = Math.round(((-(tv - p.aimV) / steps) / sens) * MOUSE_FIXED);
+        if (p.botCharge >= wind + strike + 10) done();
+      } else if (p.botCharge < 18) {
+        f.btn |= BTN.POWER; // wind up a power move, release after ~0.3 s
+      } else {
+        done();
       }
     }
     return f;
