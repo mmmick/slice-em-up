@@ -23,6 +23,9 @@ interface Particle {
 interface Drip {
   obj: THREE.Object3D;
   local: THREE.Vector3;
+  /** outward cut-face normal (piece-local) for spurts, null = just drip */
+  out: THREE.Vector3 | null;
+  t0: number;
   until: number;
   next: number;
 }
@@ -221,8 +224,8 @@ export class Fx {
   // ------------------------------------------------------------ drips from stumps
 
   /** A freshly cut body piece: drip from its cut face (piece-local point) for a few seconds. */
-  addDrip(obj: THREE.Object3D, local: THREE.Vector3, now: number): void {
-    this.drips.push({ obj, local, until: now + 2500 + Math.random() * 2500, next: now });
+  addDrip(obj: THREE.Object3D, local: THREE.Vector3, now: number, out: THREE.Vector3 | null = null): void {
+    this.drips.push({ obj, local, out, t0: now, until: now + 2500 + Math.random() * 2500, next: now });
     if (this.drips.length > 60) this.drips.shift();
   }
 
@@ -312,9 +315,25 @@ export class Fx {
         continue;
       }
       if (now < d.next) continue;
-      d.next = now + 60 + Math.random() * 140;
       d.obj.updateMatrixWorld();
       const w = this.p.copy(d.local).applyMatrix4(d.obj.matrixWorld);
+      const age = (now - d.t0) / 1000;
+      if (d.out && age < 2.4) {
+        // arterial spurt: pulses at ~1.4 Hz, weakening
+        d.next = now + 16;
+        const beat = Math.max(0, Math.sin(age * Math.PI * 2 * 1.4));
+        const strength = beat * beat * (1 - age / 2.4);
+        if (strength < 0.05) continue;
+        const dir = this.s.copy(d.out).transformDirection(d.obj.matrixWorld);
+        const wx = w.x, wy = w.y, wz = w.z;
+        for (let k = 0; k < 3; k++) {
+          const sp = 1.2 + 2.6 * strength * (0.7 + Math.random() * 0.6);
+          this.add(0, wx, wy, wz, dir.x * sp + (Math.random() - 0.5) * 0.5, dir.y * sp + (Math.random() - 0.3) * 0.5,
+            dir.z * sp + (Math.random() - 0.5) * 0.5, 2, 0.005 + Math.random() * 0.007, Math.random() < 0.7 ? 0x9a1010 : 0x6a0808);
+        }
+        continue;
+      }
+      d.next = now + 60 + Math.random() * 140;
       this.add(0, w.x, w.y, w.z, (Math.random() - 0.5) * 0.4, -0.2, (Math.random() - 0.5) * 0.4, 2, 0.005 + Math.random() * 0.006, 0x7a0c0c);
     }
     // particles

@@ -178,7 +178,14 @@ export class Renderer {
           const vis = e.parts[0]?.vis;
           const cut = vis?.cuts[vis.cuts.length - 1];
           if (e.kind === 'body' && vis && cut) {
-            this.fx.addDrip(obj, new THREE.Vector3(cut.point.x - vis.off.x, cut.point.y - vis.off.y, cut.point.z - vis.off.z), performance.now());
+            // the kept side is +normal, so -normal points out of the cut face; torso / neck stumps spurt
+            const trunk = e.bone === 'torso' || e.bone === 'pelvis' || e.bone === 'head';
+            const out = trunk ? new THREE.Vector3(-cut.normal.x, -cut.normal.y, -cut.normal.z) : null;
+            // drip point = the piece origin projected onto its cut plane (the plane's own point may be
+            // the blade centre, off to the side of the limb)
+            const n = cut.normal;
+            const k = (cut.point.x - vis.off.x) * n.x + (cut.point.y - vis.off.y) * n.y + (cut.point.z - vis.off.z) * n.z;
+            this.fx.addDrip(obj, new THREE.Vector3(n.x * k, n.y * k, n.z * k), performance.now(), out);
           }
         }
         continue;
