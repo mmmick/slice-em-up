@@ -166,7 +166,8 @@
     "minLimbFraction": 0.12
   },
   "combat": {
-    "respawnSeconds": 3
+    "respawnSeconds": 3,
+    "spawnProtectSeconds": 1.5
   },
   "bots": {
     "count": 1,

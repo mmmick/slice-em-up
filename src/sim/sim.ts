@@ -151,6 +151,8 @@ interface PlayerState {
   powerStance: number;
   powerTicks: number;
   stunTicks: number;
+  /** fresh spawn: body can't be cut while > 0 */
+  protectTicks: number;
   airTicks: number;
   jumpCd: number;
   slideTicks: number;
@@ -397,7 +399,7 @@ export class Sim {
       yaw: 0, aimU: 0, aimV: 0, swU: 0, swV: 0, swVU: 0, swVV: 0, edge: v3(0, -1, 0), prevHand: null, prevTargetCom: null, prevTargetRot: null,
       swordEnt: -1, pelvisEnt: -1, swordKey: '', lastCut: null, gait: 0, fallenTicks: 0, arms: 0, legs: 0,
       stance: 1, prevBtn: 0, guarding: false, guardStart: -1000, guardAngle: 0, guardLift: 0,
-      power: 'idle', powerStance: 1, powerTicks: 0, stunTicks: 0, airTicks: 0, jumpCd: 0, slideTicks: 0, parries: 0,
+      power: 'idle', powerStance: 1, powerTicks: 0, stunTicks: 0, protectTicks: 0, airTicks: 0, jumpCd: 0, slideTicks: 0, parries: 0,
       bot: false, botCd: 0, botThreat: 0, botCharge: 0, botSlash: 0, botParry: false,
     };
   }
@@ -722,6 +724,7 @@ export class Sim {
     p.guardStart = -1000;
     p.power = 'idle';
     p.stunTicks = 0;
+    p.protectTicks = Math.round(this.tuning.combat.spawnProtectSeconds * TICK_RATE);
     p.airTicks = 0;
     p.slideTicks = 0;
     p.jumpCd = 0;
@@ -1059,6 +1062,7 @@ export class Sim {
     p.prevBtn = btn;
     const stunned = p.stunTicks > 0;
     if (stunned) p.stunTicks--;
+    if (p.protectTicks > 0) p.protectTicks--;
     if (p.jumpCd > 0) p.jumpCd--;
     if (p.airTicks > 0) p.airTicks--;
     if (input.stance >= 1 && input.stance <= 4 && p.power === 'idle') p.stance = input.stance;
@@ -1606,8 +1610,10 @@ export class Sim {
       for (const e of cands) {
         if (cuts >= 3 || this.s.entities.length + 2 > c.maxEntities) break;
         if (!this.byId.has(e.id)) continue;
-        // training dummies with attacks off only block: their sword never wounds
+        // training dummies with attacks off only block: their sword never wounds;
+        // freshly spawned fighters can't be cut for a moment
         if (e.kind === 'body' && p.bot && this.tuning.bots.attack < 0.5) continue;
+        if (e.kind === 'body' && (this.s.players[e.slot]?.protectTicks ?? 0) > 0) continue;
         const targetBody = this.body(e);
         const pts = this.bladeContacts(blade, this.world.getCollider(e.colliders[0]!));
         if (pts.length === 0) continue;

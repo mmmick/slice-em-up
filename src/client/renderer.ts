@@ -47,6 +47,8 @@ export class Renderer {
   private captures = 0;
   /** blood on each slot's blade, 0..1, fades over time */
   private readonly blood = [0, 0, 0, 0];
+  /** spawn protection per slot (glow) */
+  private readonly protect = [false, false, false, false];
   private readonly steel = new THREE.Color(1, 1, 1);
   private readonly gore = new THREE.Color(0.55, 0.05, 0.04);
 
@@ -148,6 +150,7 @@ export class Renderer {
       this.prevYaw = this.curYaw ?? pl.yaw;
       this.curYaw = pl.yaw;
     }
+    for (const p of sim.players) this.protect[p.slot] = p.active && p.alive && p.protectTicks > 0;
     const seen = new Set<number>();
     const fresh: VisRef[] = [];
     for (const e of sim.entities) {
@@ -207,9 +210,18 @@ export class Renderer {
     const baseY = sw.gripLength / 2 + 0.024 + 0.08;
     const tipY = sw.gripLength / 2 + 0.024 + sw.bladeLength;
     const swords = new Set<number>();
+    const pulse = 0.08 + 0.06 * Math.sin(now / 90);
     for (const [id, t] of this.tracked) {
       t.obj.position.lerpVectors(t.prevP, t.curP, a);
       t.obj.quaternion.slerpQuaternions(t.prevQ, t.curQ, a);
+      if (t.kind === 'body') {
+        // spawn protection: soft pulsing glow on the skin material
+        const k = this.protect[t.slot] ? pulse : 0;
+        const mesh = t.obj.children[0] as THREE.Mesh | undefined;
+        const mats = mesh?.material;
+        const skin = Array.isArray(mats) ? (mats[0] as THREE.MeshStandardMaterial) : undefined;
+        if (skin && skin.emissive.r !== k) skin.emissive.setRGB(k, k * 0.95, k * 0.8);
+      }
       if (t.kind === 'sword') {
         swords.add(id);
         this.fx.swordFrame(id, t.obj, baseY, tipY, now, 0xffffff);

@@ -127,6 +127,7 @@ const RANGES: Record<string, Range> = {
 
   'cutting.cutSpeedThreshold': [0, 30],
   'camera.slowmoScale': [0.05, 1],
+  'combat.spawnProtectSeconds': [0, 5],
   'bots.online': [0, 1, 1],
   'camera.slowmoSeconds': [0, 3],
   'camera.hitStopMs': [0, 250, 1],
