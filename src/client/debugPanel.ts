@@ -99,6 +99,7 @@ const RANGES: Record<string, Range> = {
   'camera.lookHeight': [-1, 3],
   'camera.lookAhead': [0, 10],
   'camera.fov': [30, 110, 1],
+  'camera.followSmoothing': [1, 40],
 };
 
 function autoRange(v: number): Range {

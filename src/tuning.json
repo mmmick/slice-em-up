@@ -103,6 +103,7 @@
     "shoulderOffset": 0.9,
     "lookHeight": 0.55,
     "lookAhead": 2.5,
-    "fov": 65
+    "fov": 65,
+    "followSmoothing": 10
   }
 }

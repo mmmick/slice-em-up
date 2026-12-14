@@ -159,6 +159,7 @@ async function main(): Promise<void> {
       get sim() { return session.sim; },
       tuning,
       overlay,
+      renderer,
     };
   }
 

@@ -37,7 +37,10 @@ export class Renderer {
 
   private readonly tmpP = new THREE.Vector3();
   private readonly playerP = new THREE.Vector3();
-  private readonly playerQ = new THREE.Quaternion();
+  private readonly camFollow = new THREE.Vector3(0, 1, -100);
+  private prevYaw: number | null = null;
+  private curYaw: number | null = null;
+  private lastCamTime = performance.now();
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -90,8 +93,15 @@ export class Renderer {
   /** Shift current -> previous and read the sim's current entity transforms. */
   capture(sim: Sim): void {
     // keep following the last known pelvis while dead (it may have been cut away)
-    const follow = sim.playerEntityId(this.localSlot >= 0 ? this.localSlot : 0);
+    const followSlot = this.localSlot >= 0 ? this.localSlot : 0;
+    const follow = sim.playerEntityId(followSlot);
     if (follow >= 0) this.followId = follow;
+    // camera heading = the player's intended yaw (smooth), not the wobbling pelvis
+    const pl = sim.players[followSlot];
+    if (pl?.active) {
+      this.prevYaw = this.curYaw ?? pl.yaw;
+      this.curYaw = pl.yaw;
+    }
     const seen = new Set<number>();
     for (const e of sim.entities) {
       seen.add(e.id);
@@ -131,16 +141,29 @@ export class Renderer {
 
   private updateCamera(alpha: number, tuning: Tuning): void {
     const t = this.tracked.get(this.followId);
-    if (!t) return;
-    this.playerP.lerpVectors(t.prevP, t.curP, alpha);
-    this.playerQ.slerpQuaternions(t.prevQ, t.curQ, alpha);
+    if (!t || this.curYaw === null) return;
     const c = tuning.camera;
-    const fwd = this.tmpP.set(0, 0, 1).applyQuaternion(this.playerQ);
-    fwd.y = 0;
-    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, 1); // lying down
-    fwd.normalize();
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastCamTime) / 1000);
+    this.lastCamTime = now;
+
+    // heading: interpolate the intended yaw between ticks (shortest way round)
+    let dy = this.curYaw - (this.prevYaw ?? this.curYaw);
+    if (dy > Math.PI) dy -= Math.PI * 2;
+    if (dy < -Math.PI) dy += Math.PI * 2;
+    const yaw = (this.prevYaw ?? this.curYaw) + dy * alpha;
+    const fwd = this.tmpP.set(Math.sin(yaw), 0, Math.cos(yaw));
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-    const p = this.playerP;
+
+    // position: low-pass the pelvis so gait sway and hover bounce don't shake the view
+    this.playerP.lerpVectors(t.prevP, t.curP, alpha);
+    if (this.camFollow.distanceToSquared(this.playerP) > 9) this.camFollow.copy(this.playerP); // respawn: snap
+    const kxz = 1 - Math.exp(-c.followSmoothing * dt);
+    const ky = 1 - Math.exp(-c.followSmoothing * 0.5 * dt);
+    this.camFollow.x += (this.playerP.x - this.camFollow.x) * kxz;
+    this.camFollow.z += (this.playerP.z - this.camFollow.z) * kxz;
+    this.camFollow.y += (this.playerP.y - this.camFollow.y) * ky;
+    const p = this.camFollow;
     this.camera.position.copy(p).addScaledVector(fwd, -c.distance).addScaledVector(right, c.shoulderOffset);
     this.camera.position.y = p.y + c.height;
     const look = new THREE.Vector3().copy(p).addScaledVector(fwd, c.lookAhead).addScaledVector(right, c.shoulderOffset * 0.5);
