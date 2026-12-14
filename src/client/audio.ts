@@ -187,6 +187,13 @@ export class Sfx {
         if (e.role === 'bamboo') {
           this.tone(out, 'triangle', 520 + Math.random() * 120, 330, 0.09, 0.45 * v);
           this.tone(out, 'sine', 180, 120, 0.18, 0.3 * v);
+        } else if (e.role === 'post') {
+          this.noiseBurst(out, 'bandpass', 700, 2, 0.08, 0.6 * v);
+          this.tone(out, 'triangle', 260, 140, 0.12, 0.45 * v);
+          this.ring(out, 2100 + Math.random() * 300, 0.08 * v, 0.4);
+        } else if (e.role === 'ground') {
+          this.noiseBurst(out, 'lowpass', 900, 0.7, 0.1, 0.55 * v);
+          this.ring(out, 2400 + Math.random() * 400, 0.06 * v, 0.3);
         } else if (e.role === 'box') {
           this.noiseBurst(out, 'bandpass', 380, 1.4, 0.1, 0.6 * v);
           this.tone(out, 'sine', 130, 70, 0.12, 0.5 * v);

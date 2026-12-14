@@ -129,6 +129,7 @@ const RANGES: Record<string, Range> = {
   'camera.slowmoScale': [0.05, 1],
   'bots.online': [0, 1, 1],
   'camera.slowmoSeconds': [0, 3],
+  'camera.hitStopMs': [0, 250, 1],
   'bamboo.regrowSeconds': [1, 120],
   'bamboo.debrisSeconds': [2, 300],
   'cutting.edgeTolerance': [0, 1],

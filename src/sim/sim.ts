@@ -937,6 +937,7 @@ export class Sim {
 
     this.processParries(pre);
     this.processClashes(pre);
+    this.processWorldHits(pre);
     this.processCuts(pre);
     this.processRespawns();
     this.processProps();
@@ -1550,6 +1551,30 @@ export class Sim {
           if (speed > 2.5) this.emit({ t: 'clash', tick: this.s.tick, pos: pts[0]!, speed, a: i, b: j });
           break;
         }
+      }
+    }
+  }
+
+  /** Blade striking posts / the ground: events only (sparks, clank). */
+  private processWorldHits(pre: (PreStep | null)[]): void {
+    for (const p of this.s.players) {
+      const ps = pre[p.slot];
+      if (!p.active || !ps) continue;
+      const se = this.byId.get(p.swordEnt);
+      if (!se) continue;
+      const blade = this.world.getCollider(se.colliders[2]!);
+      const hits: EntityState[] = [];
+      this.world.contactPairsWith(blade, (other) => {
+        const parent = other.parent();
+        const e = parent ? this.byBody.get(parent.handle) : undefined;
+        if (e && (e.kind === 'post' || e.kind === 'ground') && !hits.includes(e)) hits.push(e);
+      });
+      hits.sort((A, B) => A.id - B.id);
+      for (const e of hits) {
+        const pts = this.bladeContacts(blade, this.world.getCollider(e.colliders[0]!));
+        if (!pts.length) continue;
+        const speed = len(Sim.velAt(ps, pts[0]!));
+        if (speed > 3) this.emit({ t: 'hit', tick: this.s.tick, pos: pts[0]!, speed, role: e.kind === 'post' ? 'post' : 'ground' });
       }
     }
   }

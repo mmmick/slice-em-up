@@ -188,6 +188,7 @@
     "fov": 65,
     "followSmoothing": 10,
     "slowmoScale": 0.3,
-    "slowmoSeconds": 1.1
+    "slowmoSeconds": 1.1,
+    "hitStopMs": 70
   }
 }

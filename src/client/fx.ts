@@ -38,6 +38,7 @@ const TRAIL_SAMPLES = 18;
 const TRAIL_SECONDS = 0.11;
 
 const CHIP_COLORS: Partial<Record<PartRole, number[]>> = {
+  ground: [0x5d6853, 0x4a5240, 0x6e5a40],
   bamboo: [0x7fa645, 0xa9b864, 0xe8dca0, 0x5b7f2e],
   box: [0xc8873a, 0x9a6328, 0xe0b070],
   post: [0x8a6a48],
@@ -148,6 +149,12 @@ export class Fx {
       }
       near(e.pos, e.t === 'parry' ? 0.35 : 0.12);
     } else if (e.t === 'hit') {
+      if (e.role === 'post' || e.role === 'ground') {
+        for (let i = 0; i < Math.min(14, e.speed); i++) {
+          const v = new THREE.Vector3().randomDirection().multiplyScalar(1.5 + Math.random() * 3);
+          this.add(2, e.pos.x, e.pos.y, e.pos.z, v.x, Math.abs(v.y) + 0.5, v.z, 0.1 + Math.random() * 0.2, 0.005 + Math.random() * 0.004, 0xffd27a);
+        }
+      }
       if (e.role !== 'body' && e.role !== 'head') {
         const cols = CHIP_COLORS[e.role] ?? [0xdddddd];
         for (let i = 0; i < Math.min(8, 2 + e.speed); i++) {

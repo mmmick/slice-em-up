@@ -35,6 +35,18 @@ async function main(): Promise<void> {
     if (e.t === 'kill' && me >= 0 && (e.by === me || e.slot === me) && tuning.camera.slowmoScale < 1) {
       slowUntil = performance.now() + tuning.camera.slowmoSeconds * 1000;
     }
+    // hit-stop: a few frames of near-freeze when your blade bites flesh (or theirs bites you)
+    if (e.t === 'cut' && (e.role === 'body' || e.role === 'head') && me >= 0 && (e.by === me || e.slot === me)) {
+      hitStopUntil = performance.now() + tuning.camera.hitStopMs;
+    }
+    if (e.t === 'kill') {
+      const sim = session.sim;
+      const name = (s: number): string => {
+        const bot = sim?.players[s]?.bot ? ' <small style="opacity:.7">dummy</small>' : '';
+        return `<span style="color:${SLOT_CSS[s] ?? '#ccc'}">${s === me ? 'You' : `P${s + 1}`}</span>${bot}`;
+      };
+      pushFeed(e.by >= 0 && e.by !== e.slot ? `${name(e.by)} &nbsp;⚔&nbsp; ${name(e.slot)}` : `${name(e.slot)} fell`);
+    }
   };
   const overlay = new DebugOverlay(renderer.scene);
   const input = new InputGatherer(renderer.canvas);
@@ -43,6 +55,15 @@ async function main(): Promise<void> {
   const netEl = $('net');
   const scoreEl = $('score');
   const banner = $('banner');
+  const feed = $('feed');
+  const pushFeed = (html: string): void => {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    feed.prepend(d);
+    while (feed.children.length > 5) feed.lastElementChild?.remove();
+    setTimeout(() => (d.style.opacity = '0'), 5000);
+    setTimeout(() => d.remove(), 5700);
+  };
   const clickToPlay = $('clickToPlay');
 
   let session!: NetSession;
@@ -208,8 +229,11 @@ async function main(): Promise<void> {
   /** Advance the session by wall time. Returns ticks run. */
   // solo only: brief slow motion when a kill involves the local player (MP must keep real time)
   let slowUntil = 0;
+  let hitStopUntil = 0;
   const timeScale = (now: number): number => {
-    if (session.role !== 'solo' || now >= slowUntil) return 1;
+    if (session.role !== 'solo') return 1;
+    if (now < hitStopUntil) return 0.06;
+    if (now >= slowUntil) return 1;
     const c = tuning.camera;
     const left = (slowUntil - now) / Math.max(1, c.slowmoSeconds * 1000);
     // hold the slow part, ease back to real time over the last 40%
