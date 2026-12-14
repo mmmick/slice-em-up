@@ -207,6 +207,26 @@ export class Renderer {
     this.captures++;
   }
 
+  private slowMs = 0;
+  private qualityStep = 0;
+  /** Adaptive quality: sustained low frame rate steps down pixel ratio, then shadow resolution. */
+  adapt(dtMs: number): void {
+    if (this.qualityStep >= 2 || document.hidden) return;
+    this.slowMs = dtMs > 1000 / 45 ? this.slowMs + dtMs : Math.max(0, this.slowMs - dtMs * 2);
+    if (this.slowMs < 3000) return;
+    this.slowMs = 0;
+    this.qualityStep++;
+    if (this.qualityStep === 1 && this.renderer.getPixelRatio() > 1) {
+      this.renderer.setPixelRatio(1);
+    } else {
+      this.qualityStep = 2;
+      this.sun.shadow.mapSize.set(1024, 1024);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    console.info(`[quality] stepped down to level ${this.qualityStep}`);
+  }
+
   /** bamboo segments per stalk (from tuning; leaves go on the top one) */
   private segments = 4;
 

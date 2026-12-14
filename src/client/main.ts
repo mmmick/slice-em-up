@@ -356,6 +356,7 @@ async function main(): Promise<void> {
     if (document.hidden) pump(performance.now());
   };
 
+  let frameLast = performance.now();
   const frame = (now: number): void => {
     const n = pump(now);
     const dtMs = lastDt;
@@ -379,6 +380,7 @@ async function main(): Promise<void> {
       overlay.update(sim, slot, tuning.sword.gripLength / 2 + tuning.sword.bladeLength);
       renderer.fx.handle(sim.drainEvents(), now, renderer.camera.position, sim.tick);
       renderer.render(sinceTick / DT_MS, tuning, dtMs);
+      renderer.adapt(now - frameLast);
       sfx.frame(renderer.camera, sim.players.map((p) => {
         const d = sim.debug[p.slot]!;
         return p.active ? { pos: d.tipPos, speed: d.tipSpeed } : null;
@@ -387,6 +389,7 @@ async function main(): Promise<void> {
     } else {
       stats.textContent = session.status;
     }
+    frameLast = now;
     requestAnimationFrame(frame);
   };
 
