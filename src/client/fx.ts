@@ -113,9 +113,11 @@ export class Fx {
       const r = (v: number): number => Math.round(v * 20);
       const key = e.t === 'kill' ? `k${e.tick}:${e.slot}`
         : e.t === 'clash' ? `c${e.a}:${e.b}` // throttled per pair below
+        : e.t === 'hit' ? `h${e.role}` // throttled per material below
         : `${e.t}${e.tick}:${r(e.pos.x)},${r(e.pos.y)},${r(e.pos.z)}`;
       const last = this.seen.get(key);
-      if (e.t === 'clash' ? last !== undefined && now - last < 120 : last !== undefined) continue;
+      const throttled = e.t === 'clash' || e.t === 'hit';
+      if (throttled ? last !== undefined && now - last < (e.t === 'hit' ? 140 : 120) : last !== undefined) continue;
       this.seen.set(key, now);
       this.spawnFor(e, listener);
       this.onEvent?.(e);
@@ -145,6 +147,15 @@ export class Fx {
         this.add(2, e.pos.x, e.pos.y, e.pos.z, v.x, v.y + 1, v.z, 0.12 + Math.random() * 0.25, 0.006 + Math.random() * 0.006, 0xffd27a);
       }
       near(e.pos, e.t === 'parry' ? 0.35 : 0.12);
+    } else if (e.t === 'hit') {
+      if (e.role !== 'body' && e.role !== 'head') {
+        const cols = CHIP_COLORS[e.role] ?? [0xdddddd];
+        for (let i = 0; i < Math.min(8, 2 + e.speed); i++) {
+          const v = new THREE.Vector3().randomDirection().multiplyScalar(0.8 + Math.random() * 1.5);
+          this.add(1, e.pos.x, e.pos.y, e.pos.z, v.x, v.y + 1, v.z, 1.5, 0.004 + Math.random() * 0.005, cols[i % cols.length]!);
+        }
+      }
+      near(e.pos, Math.min(0.12, e.speed * 0.012));
     } else if (e.t === 'kill') {
       near(e.pos, 0.5);
     }

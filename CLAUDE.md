@@ -25,6 +25,9 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Procedural audio: swoosh by tip speed, cut (flesh/bamboo/wood), steel clash/parry, kill; M = mute | done, not heard by a human | browser (AudioContext running, no errors) |
 | Joint limits: elbows [-elbowFlex, elbowHyper], knees [-kneeHyper, kneeFlex] (revolute setLimits); IK hinge normal from the pole frame (no 180° flips); Waki wind-up pulled in | done | live elbow range ±180° → -161..33° |
 | Bamboo/crate regrow (`bamboo.regrowSeconds`) + debris despawn (`debrisSeconds`, oldest first near maxEntities); client grow-in / shrink-out | done | 6000-tick run returns to the full grove |
+| Solo slow-mo on kills involving you (`camera.slowmoScale/slowmoSeconds`, client time scale, never in MP) | done | |
+| Blunt `hit` events (below threshold / flat): thud / tok / knock + chips | done | |
+| Unit tests (`npm test`) in CI; pure templates split into `src/client/templates.ts` (no DOM) | done | CI |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -66,6 +69,8 @@ nettest → build → Pages). The Save button only exists in dev; on Pages use "
 - `npm run build` — typecheck + production build to `dist/` (base `./`)
 - `npm run headless -- [ticks] [seed]` — sim in Node: walks to bamboo and slashes; checks that
   save→load and serialize→deserialize replay to the same hash. Exit 1 on divergence.
+- `npm test` — `scripts/unittest.ts`: slicer + hi-res template volume conservation, power-move smoothness,
+  scenario (cuts happen, elbows stay in range, visual pieces match hulls ≤ 12 mm), swing speed cap. Runs in CI.
 - `npm run nettest -- [seconds] [latencyMs] [jitterMs]` — host + 5 guests on a fake lossless,
   ordered, laggy network (late joins, a leave, a spectator, mixed frame rates). Fails on any desync.
 - URL: `?demo` = scripted slashes; `#room=CODE` = join room; `#room=CODE&host` = (re)host room.
@@ -244,7 +249,8 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - 2026-12-14: user: LMB swings "too quick and wobbly, should look closer to proper swings". Swing follower
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
-  blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow. PROTOCOL 7.
+  blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow, unit tests,
+  solo kill slow-mo, blunt-hit sounds. PROTOCOL 8.
 - Out of scope still: menus beyond the tiny lobby bar.
 
 ---

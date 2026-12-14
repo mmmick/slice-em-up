@@ -29,7 +29,13 @@ async function main(): Promise<void> {
 
   const renderer = new Renderer($('app'));
   const sfx = new Sfx();
-  renderer.fx.onEvent = (e) => sfx.event(e);
+  renderer.fx.onEvent = (e) => {
+    sfx.event(e);
+    const me = session.localSlot;
+    if (e.t === 'kill' && me >= 0 && (e.by === me || e.slot === me) && tuning.camera.slowmoScale < 1) {
+      slowUntil = performance.now() + tuning.camera.slowmoSeconds * 1000;
+    }
+  };
   const overlay = new DebugOverlay(renderer.scene);
   const input = new InputGatherer(renderer.canvas);
   const hud = $('hud');
@@ -200,8 +206,17 @@ async function main(): Promise<void> {
   let sinceTick = 0;
 
   /** Advance the session by wall time. Returns ticks run. */
+  // solo only: brief slow motion when a kill involves the local player (MP must keep real time)
+  let slowUntil = 0;
+  const timeScale = (now: number): number => {
+    if (session.role !== 'solo' || now >= slowUntil) return 1;
+    const c = tuning.camera;
+    const left = (slowUntil - now) / Math.max(1, c.slowmoSeconds * 1000);
+    // hold the slow part, ease back to real time over the last 40%
+    return left > 0.4 ? c.slowmoScale : 1 - (1 - c.slowmoScale) * (left / 0.4);
+  };
   const pump = (now: number): number => {
-    const dtMs = Math.min(250, now - last);
+    const dtMs = Math.min(250, now - last) * timeScale(now);
     last = now;
     lastDt = dtMs;
     return session.update(dtMs, now, getInput);

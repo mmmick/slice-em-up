@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sim.json && tsc -p tsconfig.node.json",
     "preview": "vite preview",
     "headless": "tsx scripts/headless.ts",
-    "nettest": "tsx scripts/nettest.ts"
+    "nettest": "tsx scripts/nettest.ts",
+    "test": "tsx scripts/unittest.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-deterministic-compat": "^0.21.0",

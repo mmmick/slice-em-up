@@ -126,6 +126,8 @@ const RANGES: Record<string, Range> = {
   'bamboo.density': [50, 1500, 1],
 
   'cutting.cutSpeedThreshold': [0, 30],
+  'camera.slowmoScale': [0.05, 1],
+  'camera.slowmoSeconds': [0, 3],
   'bamboo.regrowSeconds': [1, 120],
   'bamboo.debrisSeconds': [2, 300],
   'cutting.edgeTolerance': [0, 1],

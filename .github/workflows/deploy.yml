@@ -24,6 +24,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run headless -- 600
       - run: npm run nettest -- 16
       - run: npm run build

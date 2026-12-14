@@ -185,6 +185,8 @@
     "lookHeight": 0.55,
     "lookAhead": 2.5,
     "fov": 65,
-    "followSmoothing": 10
+    "followSmoothing": 10,
+    "slowmoScale": 0.3,
+    "slowmoSeconds": 1.1
   }
 }

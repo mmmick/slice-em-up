@@ -205,6 +205,7 @@ export type SimEvent =
   | { t: 'cut'; tick: number; pos: V3; normal: V3; vel: V3; role: PartRole; slot: number; by: number }
   | { t: 'clash'; tick: number; pos: V3; speed: number; a: number; b: number }
   | { t: 'parry'; tick: number; pos: V3; slot: number }
+  | { t: 'hit'; tick: number; pos: V3; speed: number; role: PartRole }
   | { t: 'kill'; tick: number; pos: V3; slot: number; by: number };
 
 export interface SwordDebug {
@@ -1555,11 +1556,21 @@ export class Sim {
           continue;
         }
 
-        if (speed < c.cutSpeedThreshold) continue;
+        const role = e.parts[0]?.role ?? 'box';
+        const blunt = (): void => {
+          if (speed > 2) this.emit({ t: 'hit', tick: this.s.tick, pos: pt, speed, role });
+        };
+        if (speed < c.cutSpeedThreshold) {
+          blunt();
+          continue;
+        }
         // flat of the blade = just a slap; the harder the hit, the more off-angle it may be and still cut
         const fast = Math.min(1, Math.max(0, (speed - c.cutSpeedThreshold) / Math.max(1e-3, c.fastCutSpeed - c.cutSpeedThreshold)));
         const tol = c.edgeTolerance + (Math.max(c.edgeTolerance, c.fastEdgeTolerance) - c.edgeTolerance) * fast;
-        if (Math.abs(dot(dir, flat)) > tol) continue;
+        if (Math.abs(dot(dir, flat)) > tol) {
+          blunt();
+          continue;
+        }
         // cut along the blade's own plane (through its centre line); if that misses the target
         // (glancing contact), fall back to the plane the blade sweeps (axis x motion), through the
         // centre line and then through the contact point

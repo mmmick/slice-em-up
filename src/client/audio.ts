@@ -182,6 +182,20 @@ export class Sfx {
         this.ring(out, 1650 + Math.random() * 200, 0.6, 1.6);
         this.ring(out, 2470, 0.25, 1.1);
         break;
+      case 'hit': {
+        const v = Math.min(1, e.speed / 10);
+        if (e.role === 'bamboo') {
+          this.tone(out, 'triangle', 520 + Math.random() * 120, 330, 0.09, 0.45 * v);
+          this.tone(out, 'sine', 180, 120, 0.18, 0.3 * v);
+        } else if (e.role === 'box') {
+          this.noiseBurst(out, 'bandpass', 380, 1.4, 0.1, 0.6 * v);
+          this.tone(out, 'sine', 130, 70, 0.12, 0.5 * v);
+        } else {
+          this.noiseBurst(out, 'lowpass', 500, 0.8, 0.12, 0.7 * v);
+          this.tone(out, 'sine', 95, 55, 0.14, 0.6 * v);
+        }
+        break;
+      }
       case 'kill':
         this.tone(out, 'sine', 70, 35, 0.6, 0.9);
         this.noiseBurst(out, 'lowpass', 300, 0.7, 0.5, 0.6);
