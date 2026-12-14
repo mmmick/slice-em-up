@@ -32,6 +32,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Attacking dummies mix free LMB slashes (4 patterns: wind-up then committed cut, `BOT_SLASHES`) with power moves | done | headless: 7 kills/min on an idle player |
 | Dummies online: host sims allow bots; they fill free slots while the host is alone (or always with `bots.online`); a joining human evicts the dummy in their slot (`freeSlot` treats bot slots as free); bots target the nearest human | done | nettest with 3 attacking bots online: 0 desyncs |
 | Kill feed (top right), solo hit-stop on flesh cuts (`camera.hitStopMs`), blade-on-post/ground hits (sparks + clank) | done | screenshot |
+| Bone cores: render-only bone/spine cylinder per body piece, clipped by the same cut history, drawn over the red cut face (polygonOffset); blood splats stretch along impact velocity | done | unit test |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps

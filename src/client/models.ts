@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type { VisDesc, VisRef } from '../sim';
 import { BONE } from '../sim/skeleton';
-import { pieceMesh } from './templates';
+import { coreMesh, pieceMesh } from './templates';
 
 // ---------------------------------------------------------------- colouring
 
@@ -152,6 +152,25 @@ export function visGeometry(vis: VisRef, pal: Palette): THREE.BufferGeometry {
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.addGroup(0, m.capStart, 0);
   geo.addGroup(m.capStart, I.length - m.capStart, 1);
+  return geo;
+}
+
+/** Bone core of a cut body piece (only its cut faces ever show), or null. Piece-local, flat shaded. */
+export function coreGeometry(vis: VisRef): THREE.BufferGeometry | null {
+  if (vis.cuts.length === 0) return null;
+  const m = coreMesh(vis);
+  if (!m) return null;
+  const P = m.positions, I = m.indices;
+  const pos = new Float32Array(I.length * 3);
+  for (let i = 0; i < I.length; i++) {
+    const v = I[i]! * 3;
+    pos[i * 3] = P[v]! - vis.off.x;
+    pos[i * 3 + 1] = P[v + 1]! - vis.off.y;
+    pos[i * 3 + 2] = P[v + 2]! - vis.off.z;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
   return geo;
 }
 

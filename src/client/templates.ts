@@ -2,7 +2,7 @@
 // A sliced piece = its template clipped by the piece's cut history (VisRef).
 import type { MeshData, VisDesc, VisRef } from '../sim';
 import { BONE, type Bone } from '../sim/skeleton';
-import { fixConvexWinding, sliceConvexMesh } from '../sim/slicer';
+import { cylinderMesh, fixConvexWinding, sliceConvexMesh, translateMesh } from '../sim/slicer';
 
 // ---------------------------------------------------------------- template generation
 
@@ -185,11 +185,43 @@ export function template(desc: VisDesc): MeshData {
 
 /** Clip the template by the piece's cut history and move it into the piece frame. */
 export function pieceMesh(vis: VisRef): MeshData {
-  let m = template(vis.desc);
+  return clip(template(vis.desc), vis) ?? template(vis.desc);
+}
+
+/** Keep the +normal side of every cut; null if a plane leaves nothing. */
+function clip(src: MeshData, vis: VisRef): MeshData | null {
+  let m = src;
   for (const pl of vis.cuts) {
     const h = sliceConvexMesh(m, pl);
-    if (h) m = h.front;
-    // null: the plane missed this (hi-res) shape; keep it if it lies on the front side
+    if (h) {
+      m = h.front;
+      continue;
+    }
+    // the plane missed the shape: it is entirely on one side
+    const p = m.positions;
+    const d = (p[0]! - pl.point.x) * pl.normal.x + (p[1]! - pl.point.y) * pl.normal.y + (p[2]! - pl.point.z) * pl.normal.z;
+    if (d < 0) return null;
   }
   return m;
+}
+
+const cores = new Map<string, MeshData | null>();
+/** Bone inside a limb / spine inside the torso (template frame), or null for parts without one. */
+function coreTemplate(desc: VisDesc): MeshData | null {
+  if (desc.t !== 'bone') return null;
+  let m = cores.get(desc.bone);
+  if (m !== undefined) return m;
+  const hl = BONE[desc.bone].halfLen;
+  const r = desc.bone.startsWith('forearm') ? 0.011 : desc.bone.startsWith('upperArm') ? 0.013 : desc.bone.startsWith('thigh') || desc.bone.startsWith('shin') ? 0.017 : 0.015;
+  m = desc.bone === 'torso' ? translateMesh(cylinderMesh(0.016, hl * 0.95, 12), { x: 0, y: 0, z: 0.06 })
+    : desc.bone === 'head' || desc.bone === 'pelvis' ? null
+    : cylinderMesh(r, hl * 0.95, 12);
+  cores.set(desc.bone, m);
+  return m;
+}
+
+/** The bone core of a sliced body piece (template frame), or null. */
+export function coreMesh(vis: VisRef): MeshData | null {
+  const c = coreTemplate(vis.desc);
+  return c ? clip(c, vis) : null;
 }

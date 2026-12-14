@@ -2,7 +2,7 @@
 // Usage: npm test   (exit 1 on any failure)
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { pieceMesh, template } from '../src/client/templates';
+import { coreMesh, pieceMesh, template } from '../src/client/templates';
 import { Sim, initPhysics, MOUSE_FIXED, type InputFrame, type Tuning, type VisDesc } from '../src/sim/index';
 import { powerPose, powerTicks } from '../src/sim/moves';
 import { SKELETON } from '../src/sim/skeleton';
@@ -57,6 +57,14 @@ const descs: VisDesc[] = [
 for (const d of descs) {
   const err = splitError(template(d), 0.03);
   check(`template ${d.t === 'bone' ? d.bone : d.t}: slices conserve volume`, err < 0.01, `${(err * 100).toFixed(2)}%`);
+}
+
+// ---- bone cores: cut through = capped bone, grazing cut beside it = none on the far piece
+{
+  const vis = (n: { x: number; y: number; z: number }, x: number) => ({ desc: { t: 'bone' as const, bone: 'forearmL' as const }, cuts: [{ point: { x, y: 0.02, z: 0 }, normal: n }], off: { x: 0, y: 0, z: 0 } });
+  const through = coreMesh(vis({ x: 0, y: 1, z: 0 }, 0));
+  const far = coreMesh(vis({ x: 1, y: 0, z: 0 }, 0.03));
+  check('bone core: shows in a cut through the limb, not in a graze', !!through && through.capStart < through.indices.length && far === null);
 }
 
 // ---- power moves: the strike target never jumps between ticks

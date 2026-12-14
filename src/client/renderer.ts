@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
 import { Scenery } from './scenery';
-import { endEffector, swordPart, visGeometry } from './models';
+import { coreGeometry, endEffector, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
@@ -341,6 +341,14 @@ export class Renderer {
       mesh.position.set(part.offset.x, part.offset.y, part.offset.z);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      const core = part.role === 'body' || part.role === 'head' ? coreGeometry(part.vis) : null;
+      if (core) {
+        // drawn over the coplanar red cut face; the rest of it hides inside the limb
+        const bone = new THREE.Mesh(core, new THREE.MeshStandardMaterial({
+          color: 0xeee6d0, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+        }));
+        mesh.add(bone);
+      }
       return mesh;
     }
     let color = ROLE_COLOR[part.role];

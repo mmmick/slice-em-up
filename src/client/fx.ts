@@ -192,10 +192,14 @@ export class Fx {
     this.parts.push({ kind, x, y, z, vx, vy, vz, life, max: life, size, color: new THREE.Color(color) });
   }
 
-  private decal(x: number, z: number, size: number): void {
+  /** Blood splat on the ground, stretched along the drop's horizontal velocity. */
+  private decal(x: number, z: number, size: number, vx = 0, vz = 0): void {
     const i = this.decalN++ % MAX_DECALS;
-    this.q.setFromAxisAngle(this.s.set(0, 1, 0), Math.random() * Math.PI);
-    const sx = size * (0.7 + Math.random() * 0.8), sz = size * (0.7 + Math.random() * 0.8);
+    const hs = Math.hypot(vx, vz);
+    const yaw = hs > 0.2 ? Math.atan2(vx, vz) : Math.random() * Math.PI;
+    this.q.setFromAxisAngle(this.s.set(0, 1, 0), yaw);
+    const stretch = 1 + Math.min(2.2, hs * 0.5);
+    const sx = size * (0.6 + Math.random() * 0.5), sz = size * (0.6 + Math.random() * 0.5) * stretch;
     this.m.compose(this.p.set(x, 0.004 + (i % 7) * 0.0004, z), this.q, this.s.set(sx, 1, sz));
     this.decals.setMatrixAt(i, this.m);
     this.decals.count = Math.min(MAX_DECALS, this.decalN);
@@ -316,7 +320,7 @@ export class Fx {
       p.z += p.vz * dt;
       if (p.y < p.size) {
         if (p.kind === 0) {
-          if (Math.random() < 0.5) this.decal(p.x, p.z, 0.012 + p.size * 2 + Math.random() * 0.02);
+          if (Math.random() < 0.4) this.decal(p.x, p.z, 0.01 + p.size * 1.6 + Math.random() * 0.015, p.vx, p.vz);
           continue;
         }
         if (p.kind === 2) continue;
