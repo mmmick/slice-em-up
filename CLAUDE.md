@@ -42,6 +42,8 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Pelvis heading hold (`body.yawHoldFrequency` 3 Hz, yaw-only PD): stride yaw sway 17.7° → ~5° (≥ 4.5 Hz goes unstable with the joint chain) | done | clear-path walk/sprint measure |
 | Arterial spurts from torso/neck stumps; per-player Sens slider | done | screenshots |
 | Review fixes: regrow waits if a fighter/sword is in the spot and clears debris there; bots restart interrupted attacks; hinge limits follow live tuning (`limitKey` in state); shared GPU resources never disposed (`SHARED`), textures freed; cut/hit FX dedupe by place buckets; storage access can't throw | done | tests, headless, nettest, regrow run |
+| Background music (`src/client/music.ts`): procedural lo-fi boom-bap (86 BPM swung drums, EP jazz chords Am9-Fmaj9-Dm9-E7sus + B section, sine bass, vinyl crackle, lo-fi bus) + Karplus-Strong shamisen improvising in miyako-bushi on E; N toggles, M mutes all | done, not heard by a human | analyser: no clipping, balanced spectrum |
+| Firefox fix: no AudioParams on AudioListener (legacy setPosition/setOrientation); audio errors can't stop the frame loop | done | Chrome with those APIs stripped |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -67,7 +69,7 @@ Known gaps / ideas (not requested yet — ask before doing):
 
 ## Controls
 
-Lobby bar: Sens slider (per-player mouse multiplier, client-side before quantisation, localStorage), Dummies + Blade presets (solo / host). M = mute. F3 = dev stats (fps, tip speed, PD bars, net). H = controls sheet. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
+N = music on/off. Lobby bar: Sens slider (per-player mouse multiplier, client-side before quantisation, localStorage), Dummies + Blade presets (solo / host). M = mute. F3 = dev stats (fps, tip speed, PD bars, net). H = controls sheet. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
 (mouse tilts/raises it; pressing it ≤ parryWindow before an enemy blade hits = parry). Mouse5 or F =
 stance power move (hold = wind up, release = strike). 1-4 stances (Chudan/Jodan/Gedan/Waki). WASD,
 Q/E turn, Shift sprint, Space jump, C knee slide (while running). Tab panel → bots section + "Reset dummies".

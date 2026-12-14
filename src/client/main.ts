@@ -278,6 +278,10 @@ async function main(): Promise<void> {
         sfx.unlock();
         sfx.toggleMute();
         break;
+      case 'KeyN':
+        sfx.unlock();
+        sfx.toggleMusic();
+        break;
     }
   };
   input.onPitch = (dy) => renderer.addPitch(dy * tuning.player.lookSensitivity);
@@ -300,7 +304,7 @@ async function main(): Promise<void> {
     'LMB+mouse  swing sword          RMB guard (tap just before a hit = parry)',
     'Mouse5 / F hold+release = stance move   1-4 stance',
     'WASD move  Shift sprint  Space jump  C knee slide (running)',
-    'R reset (solo)  Tab tuning  F1 wires  F2 sword debug  F3 stats  H help  M mute',
+    'R reset (solo)  Tab tuning  F1 wires  F2 sword debug  F3 stats  H help  M mute  N music',
   ].join('\n');
 
   // ---- start: join a room from the URL, else solo

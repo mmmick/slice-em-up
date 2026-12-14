@@ -3,6 +3,7 @@
 import type * as THREE from 'three';
 import { MAX_PLAYERS, type SimEvent, type V3 } from '../sim';
 import { readStore, writeStore } from './input';
+import { Music } from './music';
 
 interface Swoosh {
   gain: GainNode;
@@ -29,6 +30,16 @@ export class Sfx {
   private noise: AudioBuffer | null = null;
   private swooshes: Swoosh[] = [];
   muted = readStore(MUTE_KEY) === '1';
+  private music: Music | null = null;
+  musicOn = readStore('slice-em-up.music') !== '0';
+
+  /** N key: background music on/off (remembered). */
+  toggleMusic(): boolean {
+    this.musicOn = !this.musicOn;
+    writeStore('slice-em-up.music', this.musicOn ? '1' : '0');
+    this.music?.setOn(this.musicOn);
+    return this.musicOn;
+  }
 
   /** Must be called from a user gesture (browsers block audio before one). */
   unlock(): void {
@@ -74,6 +85,8 @@ export class Sfx {
       lfo.start();
       lfo2.start();
     }
+    this.music = new Music(ctx, this.master, this.noise, this.musicOn);
+    this.music.start();
     for (let s = 0; s < MAX_PLAYERS; s++) {
       const src = ctx.createBufferSource();
       src.buffer = this.noise;
