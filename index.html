@@ -20,10 +20,28 @@
       }
       #clickToPlay {
         position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-        color: #fff; font: 600 22px system-ui, sans-serif; background: rgba(0,0,0,.35);
+        color: #fff; font: 600 22px system-ui, sans-serif;
+        background: radial-gradient(ellipse at center, rgba(10,8,8,.25) 0%, rgba(10,8,8,.62) 70%);
         cursor: pointer; text-align: center;
       }
-      #clickToPlay small { display: block; font-weight: 400; font-size: 14px; opacity: .8; margin-top: 8px; }
+      #clickToPlay .title {
+        font: 900 76px/1 'Georgia', serif; letter-spacing: .06em; color: #f4ede0;
+        text-shadow: 0 3px 0 #7a1b14, 0 8px 28px rgba(0,0,0,.7);
+      }
+      #clickToPlay .title span { color: #d8342a; }
+      #clickToPlay .slash {
+        width: 360px; height: 3px; margin: 14px auto 16px; transform: rotate(-4deg);
+        background: linear-gradient(90deg, transparent, #fff 20%, #fff 80%, transparent);
+        box-shadow: 0 0 14px rgba(255,255,255,.7);
+      }
+      #clickToPlay .tag { font: 500 15px system-ui, sans-serif; letter-spacing: .3em; color: #e8dcc8; text-transform: uppercase; }
+      #clickToPlay .go {
+        display: inline-block; margin-top: 26px; padding: 10px 26px; border: 1px solid rgba(255,255,255,.5);
+        border-radius: 3px; font: 700 18px system-ui, sans-serif; letter-spacing: .12em; background: rgba(140,24,18,.55);
+      }
+      #clickToPlay .keys { margin-top: 20px; font: 13px/1.7 ui-monospace, Consolas, monospace; color: #ddd; opacity: .85; }
+      #clickToPlay .keys b { color: #fff; }
+      #clickToPlay small { display: block; font-weight: 400; font-size: 13px; opacity: .7; margin-top: 10px; }
       #net {
         position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
         display: flex; gap: 8px; align-items: center; color: #eee;
@@ -62,7 +80,14 @@
     <div id="app"></div>
     <div id="stats"></div>
     <div id="hud"></div>
-    <div id="clickToPlay"><div>Click to grab the sword<small>Esc releases the mouse</small></div></div>
+    <div id="clickToPlay"><div>
+      <div class="title">SLICE <span>EM</span> UP</div>
+      <div class="slash"></div>
+      <div class="tag">physics swords · one cut kills</div>
+      <div class="go">CLICK TO GRAB THE SWORD</div>
+      <div class="keys"><b>LMB</b> + mouse swing · <b>RMB</b> guard / parry · <b>F</b> power move · <b>1-4</b> stance<br /><b>WASD</b> move · <b>Shift</b> sprint · <b>Space</b> jump · <b>C</b> slide · <b>M</b> mute</div>
+      <small>Esc releases the mouse</small>
+    </div></div>
     <div id="pane"></div>
     <div id="net"></div>
     <div id="score"></div>
