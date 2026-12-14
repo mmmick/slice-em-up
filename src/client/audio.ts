@@ -37,6 +37,31 @@ export class Sfx {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    // ambience: soft wind = low-passed noise whose level and colour drift slowly
+    {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 380;
+      const g = ctx.createGain();
+      g.gain.value = 0.05;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.07;
+      const lfoAmt = ctx.createGain();
+      lfoAmt.gain.value = 0.03;
+      lfo.connect(lfoAmt).connect(g.gain);
+      const lfo2 = ctx.createOscillator();
+      lfo2.frequency.value = 0.043;
+      const lfo2Amt = ctx.createGain();
+      lfo2Amt.gain.value = 160;
+      lfo2.connect(lfo2Amt).connect(lp.frequency);
+      src.connect(lp).connect(g).connect(this.master);
+      src.start();
+      lfo.start();
+      lfo2.start();
+    }
     for (let s = 0; s < MAX_PLAYERS; s++) {
       const src = ctx.createBufferSource();
       src.buffer = this.noise;

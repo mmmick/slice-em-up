@@ -39,6 +39,7 @@ async function main(): Promise<void> {
     if (e.t === 'cut' && (e.role === 'body' || e.role === 'head') && me >= 0 && (e.by === me || e.slot === me)) {
       hitStopUntil = performance.now() + tuning.camera.hitStopMs;
     }
+    if (e.t === 'cut' && me >= 0 && e.by === me) onMyCut(performance.now());
     if (e.t === 'kill') {
       const sim = session.sim;
       const name = (s: number): string => {
@@ -56,6 +57,24 @@ async function main(): Promise<void> {
   const scoreEl = $('score');
   const banner = $('banner');
   const feed = $('feed');
+  const comboEl = $('combo');
+  // tameshigiri: your prop / body cuts chained within COMBO_WINDOW ms
+  const COMBO_WINDOW = 900;
+  let comboN = 0, comboLast = 0, bestCombo = 0, totalCuts = 0;
+  let comboHide: ReturnType<typeof setTimeout> | undefined;
+  const onMyCut = (now: number): void => {
+    totalCuts++;
+    comboN = now - comboLast < COMBO_WINDOW ? comboN + 1 : 1;
+    comboLast = now;
+    bestCombo = Math.max(bestCombo, comboN);
+    if (comboN < 2) return;
+    comboEl.innerHTML = `×${comboN}<small>${comboN >= 6 ? 'MASTERFUL' : comboN >= 4 ? 'CLEAN CUTS' : 'COMBO'}</small>`;
+    comboEl.style.opacity = '1';
+    comboEl.style.transform = 'scale(1.25)';
+    setTimeout(() => (comboEl.style.transform = 'scale(1)'), 110);
+    clearTimeout(comboHide);
+    comboHide = setTimeout(() => (comboEl.style.opacity = '0'), COMBO_WINDOW + 300);
+  };
   const pushFeed = (html: string): void => {
     const d = document.createElement('div');
     d.innerHTML = html;
@@ -307,6 +326,7 @@ async function main(): Promise<void> {
         : meP.power === 'release' ? POWER_NAMES[meP.powerStance] : meP.guarding ? 'guard' : meP.slideTicks > 0 ? 'sliding'
         : meP.airTicks > 0 ? 'jump' : '';
       txt += `\nstance ${meP.stance} ${STANCE_NAMES[meP.stance]}  ${act}  parries ${meP.parries}`;
+      txt += `\ncuts ${totalCuts}  best combo ×${bestCombo}`;
       txt += `
 arms ${meP.arms}/2${meP.arms === 0 ? ' DISARMED' : meP.arms === 1 ? ' (one-handed)' : ''}  legs ${meP.legs}/2${meP.legs === 0 ? ' CRAWLING' : meP.legs === 1 ? ' (kneeling)' : ''}`;
     }
