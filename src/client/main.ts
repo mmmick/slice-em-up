@@ -218,6 +218,12 @@ async function main(): Promise<void> {
       case 'F1':
         overlay.toggleLines();
         break;
+      case 'F3':
+        showDebug = !showDebug;
+        break;
+      case 'KeyH':
+        hud.style.display = hud.style.display === 'none' ? '' : 'none';
+        break;
       case 'F2':
         overlay.toggleSword();
         break;
@@ -232,6 +238,8 @@ async function main(): Promise<void> {
   };
   input.onPitch = (dy) => renderer.addPitch(dy * tuning.player.lookSensitivity);
   input.onLockChange = (locked) => {
+    // the title card lists the controls; the cheat sheet only shows while paused (H toggles it in play)
+    hud.style.display = locked ? 'none' : '';
     clickToPlay.style.display = locked ? 'none' : 'flex';
   };
   clickToPlay.addEventListener('click', () => {
@@ -248,7 +256,7 @@ async function main(): Promise<void> {
     'LMB+mouse  swing sword          RMB guard (tap just before a hit = parry)',
     'Mouse5 / F hold+release = stance move   1-4 stance',
     'WASD move  Shift sprint  Space jump  C knee slide (running)',
-    'R reset (solo)  Tab tuning (bots: dummies)  F1 wires  F2 sword debug  M mute',
+    'R reset (solo)  Tab tuning  F1 wires  F2 sword debug  F3 stats  H help  M mute',
   ].join('\n');
 
   // ---- start: join a room from the URL, else solo
@@ -284,6 +292,7 @@ async function main(): Promise<void> {
   // ---- frame loop: the session runs fixed 60 Hz ticks (with rollback); we interpolate
   let last = performance.now();
   let fpsT = 0, fpsN = 0, fps = 0;
+  let showDebug = false;
   let sinceTick = 0;
 
   /** Advance the session by wall time. Returns ticks run. */
@@ -355,23 +364,25 @@ async function main(): Promise<void> {
     const d = sim.debug[slot >= 0 ? slot : 0]!;
     const st = session.stats();
     const bar = (x: number): string => '█'.repeat(Math.round(Math.min(1, x) * 10)).padEnd(10, '·');
-    let txt =
-      `fps ${fps.toFixed(0)}  tick ${sim.tick}\n` +
-      `tip  ${d.tipSpeed.toFixed(1).padStart(5)} m/s ${d.tipSpeed >= tuning.cutting.cutSpeedThreshold ? 'CUT' : ''}\n` +
-      `force  ${bar(d.forceUsed)}\n` +
-      `torque ${bar(d.torqueUsed)}\n` +
-      `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}  mouse: ${input.mouseMode}`;
+    let txt = showDebug
+      ? `fps ${fps.toFixed(0)}  tick ${sim.tick}\n` +
+        `tip  ${d.tipSpeed.toFixed(1).padStart(5)} m/s ${d.tipSpeed >= tuning.cutting.cutSpeedThreshold ? 'CUT' : ''}\n` +
+        `force  ${bar(d.forceUsed)}\n` +
+        `torque ${bar(d.torqueUsed)}\n` +
+        `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}  mouse: ${input.mouseMode}\n`
+      : '';
     const meP = slot >= 0 ? sim.players[slot] : undefined;
     if (meP?.active && meP.alive) {
       const act = meP.stunTicks > 0 ? 'STUNNED' : meP.power === 'charge' ? `winding up ${POWER_NAMES[meP.powerStance]}`
         : meP.power === 'release' ? POWER_NAMES[meP.powerStance] : meP.guarding ? 'guard' : meP.slideTicks > 0 ? 'sliding'
         : meP.airTicks > 0 ? 'jump' : '';
-      txt += `\nstance ${meP.stance} ${STANCE_NAMES[meP.stance]}  ${act}  parries ${meP.parries}`;
+      txt += `stance ${meP.stance} ${STANCE_NAMES[meP.stance]}  ${act}  parries ${meP.parries}`;
       txt += `\ncuts ${totalCuts}  best combo ×${bestCombo}`;
       txt += `
 arms ${meP.arms}/2${meP.arms === 0 ? ' DISARMED' : meP.arms === 1 ? ' (one-handed)' : ''}  legs ${meP.legs}/2${meP.legs === 0 ? ' CRAWLING' : meP.legs === 1 ? ' (kneeling)' : ''}`;
     }
-    if (st.role !== 'solo') {
+    if (st.role !== 'solo' && !showDebug) txt += `\n${st.role} · ${st.status} · ping ${st.rttMs.toFixed(0)}ms`;
+    if (st.role !== 'solo' && showDebug) {
       txt +=
         `\n\n${st.role} · ${st.status}\n` +
         `peers ${st.peers}  ping ${st.rttMs.toFixed(0)}ms\n` +

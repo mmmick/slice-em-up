@@ -27,7 +27,7 @@ export class InputGatherer {
 
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
-      if (['Tab', 'F1', 'F2', 'Space'].includes(e.code)) e.preventDefault();
+      if (['Tab', 'F1', 'F2', 'F3', 'Space'].includes(e.code)) e.preventDefault();
       if (!e.repeat) {
         const d = /^Digit([1-4])$/.exec(e.code);
         if (d) this.stance = Number(d[1]);

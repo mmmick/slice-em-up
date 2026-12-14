@@ -305,7 +305,7 @@ TUNING (most important for the dev loop)
 - A debug panel (toggle with Tab) shows every tuning value as a slider.
   A "Save" button writes the values back to tuning.json through a small
   dev-only Vite plugin endpoint.
-- F1 toggles Rapier debug wireframes. F2 shows a debug overlay of the sword
+- F1 toggles Rapier debug wireframes. F3 toggles dev stats (fps, tip speed, PD bars, net). F2 shows a debug overlay of the sword
   target point, blade tip velocity and last cut plane.
 
 MILESTONE 1 - Sword feel
