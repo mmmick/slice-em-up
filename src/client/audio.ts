@@ -188,6 +188,11 @@ export class Sfx {
           this.noiseBurst(out, 'lowpass', 900, 0.9, 0.28, 0.9 * v);
           this.tone(out, 'sine', 110, 45, 0.22, 0.8 * v);
           this.noiseBurst(out, 'bandpass', 380, 2, 0.35, 0.4 * v, 0.03);
+        } else if (e.role === 'mat') {
+          // dense straw: a crisp tearing hiss over a soft thump
+          this.noiseBurst(out, 'bandpass', 2600, 1.1, 0.16, 0.75 * v);
+          this.noiseBurst(out, 'highpass', 6000, 0.7, 0.07, 0.4 * v, 0.02);
+          this.tone(out, 'sine', 170, 90, 0.1, 0.35 * v);
         } else if (e.role === 'bamboo') {
           this.tone(out, 'triangle', 720 + Math.random() * 160, 420, 0.07, 0.55 * v);
           this.noiseBurst(out, 'bandpass', 2400, 3, 0.06, 0.5 * v);

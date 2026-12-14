@@ -34,6 +34,14 @@ function colorFn(desc: VisDesc, pal: Palette): ColorFn {
       else out.copy(base).multiplyScalar(0.92 + 0.08 * Math.sin(x * 140 + z * 90));
     };
   }
+  if (desc.t === 'mat') {
+    const straw = C(0xc9b170), dark = C(0x8f7a45), rope = C(0x5a4630);
+    const hh = desc.hh;
+    return (x, y, z, out) => {
+      const band = Math.abs(((y + hh) / (2 * hh)) * 3 % 1 - 0.5) < 0.04;
+      out.copy(band ? rope : straw).lerp(dark, 0.25 + 0.25 * Math.sin(x * 260 + z * 190 + y * 40));
+    };
+  }
   if (desc.t === 'box') {
     const { hx, hy, hz } = desc;
     const wood = C(0xc8873a), edge = C(0x7a4f22);

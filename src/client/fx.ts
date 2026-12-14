@@ -39,6 +39,7 @@ const TRAIL_SECONDS = 0.11;
 
 const CHIP_COLORS: Partial<Record<PartRole, number[]>> = {
   ground: [0x5d6853, 0x4a5240, 0x6e5a40],
+  mat: [0xd9c27e, 0xc9b170, 0xe8d9a0, 0x8f7a45],
   bamboo: [0x7fa645, 0xa9b864, 0xe8dca0, 0x5b7f2e],
   box: [0xc8873a, 0x9a6328, 0xe0b070],
   post: [0x8a6a48],

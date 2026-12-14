@@ -37,6 +37,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Lobby "Dummies" preset select (Off / Training / Sparring / Duel x3; host picking one also sets bots.online), respawn petal puff, eyes/brows | done | screenshot |
 | Bamboo leaf fans on the top segment (cut pieces keep `seg`; EntityView exposes it), empty saya at the left hip, bloody blades | done | screenshots |
 | Spawn protection (`combat.spawnProtectSeconds` 1.5, body uncuttable, pulsing glow) | done | screenshot |
+| Tatami straw mats (3 on stands north of centre, spawn-group type 'mat', 2 fixed segments, `mats.*` tuning, straw template/colours/cut face/chips/sound) | done | screenshot: ×5 combo |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -259,7 +260,7 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
   blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow, unit tests,
-  solo kill slow-mo, blunt-hit sounds. PROTOCOL 12.
+  solo kill slow-mo, blunt-hit sounds. PROTOCOL 13.
 - Out of scope still: menus beyond the tiny lobby bar.
 
 ---

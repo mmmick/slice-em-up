@@ -28,11 +28,12 @@ export type ShapeDesc =
   | { type: 'capsule'; halfHeight: number; radius: number }
   | { type: 'mesh'; mesh: MeshData };
 
-export type PartRole = 'ground' | 'post' | 'box' | 'bamboo' | 'body' | 'head' | 'grip' | 'guard' | 'blade';
+export type PartRole = 'ground' | 'post' | 'box' | 'bamboo' | 'mat' | 'body' | 'head' | 'grip' | 'guard' | 'blade';
 
 /** What the client should draw for a sliceable part (the collider stays a simple hull). */
 export type VisDesc =
   | { t: 'bamboo'; r: number; hh: number }
+  | { t: 'mat'; r: number; hh: number }
   | { t: 'box'; hx: number; hy: number; hz: number }
   | { t: 'bone'; bone: Bone };
 
@@ -172,7 +173,7 @@ export type PlayerView = Readonly<PlayerState>;
 /** A respawnable prop (bamboo stalk / crate). Immutable: replaced when it changes. */
 interface SpawnGroup {
   id: number;
-  type: 'bamboo' | 'box';
+  type: 'bamboo' | 'box' | 'mat';
   x: number;
   z: number;
   yaw: number;
@@ -595,6 +596,13 @@ export class Sim {
         groups.push({ id: this.s.nextStalk++, type: 'bamboo', x, z, yaw: 0, cutTick: -1 });
       }
     }
+    // tatami straw mats on wooden stands, between the north spawn and the torii
+    const m = t.mats;
+    for (const [x, z] of [[0, 5.3], [-1.3, 5.6], [1.3, 5.6]] as const) {
+      this.simpleBody('post', RAPIER.RigidBodyDesc.fixed().setTranslation(x, m.standHeight / 2, z),
+        { shape: { type: 'cylinder', halfHeight: m.standHeight / 2, radius: 0.025 }, offset: v3(), role: 'post' }, GROUPS_WORLD);
+      groups.push({ id: this.s.nextStalk++, type: 'mat', x, z, yaw: 0, cutTick: -1 });
+    }
     this.s.groups = groups;
     for (const g of groups) this.spawnGroup(g);
   }
@@ -608,6 +616,20 @@ export class Sim {
       const vis: VisRef = { desc: { t: 'box', hx: s, hy: s, hz: s }, cuts: [], off: v3() };
       this.meshBody(bm, v3(g.x, s, g.z), g.yaw === 0 ? IDENTITY : yawQuat(g.yaw), false, t.props.boxMass / meshVolume(bm),
         { role: 'box', groups: GROUPS_PROP, vis, stalk: g.id, seg: 0 });
+      return;
+    }
+    if (g.type === 'mat') {
+      // two fixed segments stacked on the stand; cutting one drops what's above, like bamboo
+      const m = t.mats;
+      const hh = m.height / 4;
+      const SIDES = 8;
+      const hullR = m.radius * Math.sqrt(PI / (SIDES / 2 * dsin(TAU / SIDES)));
+      const mesh = cylinderMesh(hullR, hh, SIDES);
+      const vis: VisRef = { desc: { t: 'mat', r: m.radius, hh }, cuts: [], off: v3() };
+      for (let k = 0; k < 2; k++) {
+        const y = m.standHeight + hh + k * (2 * hh + 0.002);
+        this.meshBody(mesh, v3(g.x, y, g.z), IDENTITY, true, m.density, { role: 'mat', groups: GROUPS_PROP, stalk: g.id, seg: k, vis });
+      }
       return;
     }
     const b = t.bamboo;

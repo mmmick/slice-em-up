@@ -10,13 +10,14 @@ const ROLE_COLOR: Record<PartRole, number> = {
   post: 0x8a6a48,
   box: 0xc8873a,
   bamboo: 0x6f9a3a,
+  mat: 0xc9b170,
   body: 0x5b7bb3,
   head: 0xd9b38c,
   grip: 0x2b2018,
   guard: 0xb8963c,
   blade: 0xd6dde6,
 };
-const CUT_FACE: Partial<Record<PartRole, number>> = { bamboo: 0xe8dca0, box: 0xf0c890, body: 0x9a1b1b, head: 0x9a1b1b };
+const CUT_FACE: Partial<Record<PartRole, number>> = { mat: 0xe2d29a, bamboo: 0xe8dca0, box: 0xf0c890, body: 0x9a1b1b, head: 0x9a1b1b };
 export const SLOT_COLORS = [0x5b7bb3, 0xc0504d, 0x5fa55a, 0xd8b84a];
 export const SLOT_CSS = ['#7fa3e0', '#e07a76', '#86cf80', '#f0d470'];
 

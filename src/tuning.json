@@ -153,6 +153,12 @@
     "regrowSeconds": 12,
     "debrisSeconds": 25
   },
+  "mats": {
+    "standHeight": 0.55,
+    "height": 0.9,
+    "radius": 0.07,
+    "density": 260
+  },
   "cutting": {
     "cutSpeedThreshold": 6,
     "edgeTolerance": 0.75,

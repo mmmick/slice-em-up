@@ -53,6 +53,7 @@ const descs: VisDesc[] = [
   ...SKELETON.map((b) => ({ t: 'bone' as const, bone: b.bone })),
   { t: 'bamboo', r: 0.045, hh: 0.3 },
   { t: 'box', hx: 0.25, hy: 0.25, hz: 0.25 },
+  { t: 'mat', r: 0.07, hh: 0.225 },
 ];
 for (const d of descs) {
   const err = splitError(template(d), 0.03);

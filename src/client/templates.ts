@@ -160,6 +160,13 @@ function bambooTemplate(r: number, hh: number): MeshData {
   return loft(rings, 28);
 }
 
+function matTemplate(r: number, hh: number): MeshData {
+  // rolled straw: plain cylinder with dense rings for the rope bands
+  const rings: Ring[] = [];
+  for (let i = 0; i <= 24; i++) rings.push({ y: -hh + (2 * hh * i) / 24, rx: r, rz: r });
+  return loft(rings, 30);
+}
+
 function boxTemplate(hx: number, hy: number, hz: number): MeshData {
   // chamfered crate: squarish superellipse in both the profile and the cross-section
   const rings: Ring[] = [];
@@ -177,7 +184,10 @@ export function template(desc: VisDesc): MeshData {
   const key = JSON.stringify(desc);
   let m = templates.get(key);
   if (!m) {
-    m = desc.t === 'bone' ? boneTemplate(desc.bone) : desc.t === 'bamboo' ? bambooTemplate(desc.r, desc.hh) : boxTemplate(desc.hx, desc.hy, desc.hz);
+    m = desc.t === 'bone' ? boneTemplate(desc.bone)
+      : desc.t === 'bamboo' ? bambooTemplate(desc.r, desc.hh)
+      : desc.t === 'mat' ? matTemplate(desc.r, desc.hh)
+      : boxTemplate(desc.hx, desc.hy, desc.hz);
     templates.set(key, m);
   }
   return m;
