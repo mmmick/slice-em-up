@@ -195,8 +195,29 @@ async function main(): Promise<void> {
         Wakizashi: { bladeLength: 0.55, bladeWidth: 0.04, bladeThickness: 0.011, gripLength: 0.18, bladeMass: 0.5, hiltMass: 0.25 },
       });
     };
+    // mouse sensitivity: per player, client side
+    const sens = (): void => {
+      const lab = document.createElement('span');
+      lab.textContent = `Sens ${input.sensitivity.toFixed(2)}`;
+      lab.style.opacity = '0.75';
+      const rng = document.createElement('input');
+      rng.type = 'range';
+      rng.min = '0.2';
+      rng.max = '3';
+      rng.step = '0.05';
+      rng.value = String(input.sensitivity);
+      rng.style.width = '90px';
+      rng.onclick = (e) => e.stopPropagation();
+      rng.oninput = () => {
+        input.setSensitivity(Number(rng.value));
+        lab.textContent = `Sens ${input.sensitivity.toFixed(2)}`;
+      };
+      rng.onchange = () => rng.blur();
+      netEl.append(lab, rng);
+    };
     if (session.role === 'solo') {
       text('Solo');
+      sens();
       dummySelect();
       btn('Host online match', () => {
         const code = newRoomCode();
@@ -207,6 +228,7 @@ async function main(): Promise<void> {
     }
     const link = `${location.origin}${location.pathname}#room=${roomCode}`;
     text(session.role === 'host' ? 'Hosting' : 'Room');
+    sens();
     if (session.role === 'host') dummySelect();
     const inp = document.createElement('input');
     inp.readOnly = true;

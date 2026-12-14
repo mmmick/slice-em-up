@@ -18,6 +18,13 @@ export class InputGatherer {
   private m5 = false;
   stance = 1;
   locked = false;
+  /** per-player mouse multiplier (client only, applied before quantisation, so it works online) */
+  sensitivity = Number(localStorage.getItem('slice-em-up.sens') ?? '1') || 1;
+
+  setSensitivity(v: number): void {
+    this.sensitivity = Math.max(0.2, Math.min(3, v));
+    localStorage.setItem('slice-em-up.sens', String(this.sensitivity));
+  }
 
   /** one-shot hotkey handlers */
   onKey: (code: string) => void = () => {};
@@ -48,12 +55,13 @@ export class InputGatherer {
     });
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
+      const s = this.sensitivity;
       if (this.lmb || this.rmb) {
-        this.aimX += e.movementX;
-        this.aimY += e.movementY;
+        this.aimX += e.movementX * s;
+        this.aimY += e.movementY * s;
       } else {
-        this.lookX += e.movementX;
-        this.onPitch(e.movementY);
+        this.lookX += e.movementX * s;
+        this.onPitch(e.movementY * s);
       }
     });
     const setButton = (button: number, down: boolean): void => {

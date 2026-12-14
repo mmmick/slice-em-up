@@ -40,6 +40,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Tatami straw mats (3 on stands north of centre, spawn-group type 'mat', 2 fixed segments, `mats.*` tuning, straw template/colours/cut face/chips/sound) | done | screenshot: ×5 combo |
 | Lobby "Blade" preset (Katana / Nodachi / Wakizashi; sword tuning, rebuilt live), HUD cleanup (F3 stats, H help), title card | done | headless swap test; real 2-tab WebRTC: 0 desyncs |
 | Pelvis heading hold (`body.yawHoldFrequency` 3 Hz, yaw-only PD): stride yaw sway 17.7° → ~5° (≥ 4.5 Hz goes unstable with the joint chain) | done | clear-path walk/sprint measure |
+| Arterial spurts from torso/neck stumps; per-player Sens slider | done | screenshots |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -65,7 +66,7 @@ Known gaps / ideas (not requested yet — ask before doing):
 
 ## Controls
 
-Lobby bar: Dummies preset (solo / host). M = mute. F3 = dev stats (fps, tip speed, PD bars, net). H = controls sheet. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
+Lobby bar: Sens slider (per-player mouse multiplier, client-side before quantisation, localStorage), Dummies + Blade presets (solo / host). M = mute. F3 = dev stats (fps, tip speed, PD bars, net). H = controls sheet. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
 (mouse tilts/raises it; pressing it ≤ parryWindow before an enemy blade hits = parry). Mouse5 or F =
 stance power move (hold = wind up, release = strike). 1-4 stances (Chudan/Jodan/Gedan/Waki). WASD,
 Q/E turn, Shift sprint, Space jump, C knee slide (while running). Tab panel → bots section + "Reset dummies".
