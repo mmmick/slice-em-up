@@ -63,7 +63,7 @@ Known gaps / ideas (not requested yet — ask before doing):
 
 ## Controls
 
-Lobby bar: Dummies preset (solo / host). M = mute. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
+Lobby bar: Dummies preset (solo / host). M = mute. F3 = dev stats (fps, tip speed, PD bars, net). H = controls sheet. Mouse = look/turn (camera pitch is client-only). Hold LMB = mouse swings the sword. Hold RMB = guard
 (mouse tilts/raises it; pressing it ≤ parryWindow before an enemy blade hits = parry). Mouse5 or F =
 stance power move (hold = wind up, release = strike). 1-4 stances (Chudan/Jodan/Gedan/Waki). WASD,
 Q/E turn, Shift sprint, Space jump, C knee slide (while running). Tab panel → bots section + "Reset dummies".
@@ -305,7 +305,7 @@ TUNING (most important for the dev loop)
 - A debug panel (toggle with Tab) shows every tuning value as a slider.
   A "Save" button writes the values back to tuning.json through a small
   dev-only Vite plugin endpoint.
-- F1 toggles Rapier debug wireframes. F3 toggles dev stats (fps, tip speed, PD bars, net). F2 shows a debug overlay of the sword
+- F1 toggles Rapier debug wireframes. F2 shows a debug overlay of the sword
   target point, blade tip velocity and last cut plane.
 
 MILESTONE 1 - Sword feel
