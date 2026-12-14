@@ -1,3 +1,4 @@
+import { dcos, dsin } from './dmath';
 // Tiny allocation-light vector / quaternion helpers on plain objects.
 // Only + - * / and sqrt are used, so results are cross-platform deterministic.
 
@@ -83,4 +84,22 @@ export function qFromBasis(X: V3, Y: V3, Z: V3): Q4 {
   }
   const l = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
   return { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l };
+}
+
+/** Rotation of `angle` radians about a unit axis (deterministic trig). */
+export function qAxisAngle(axis: V3, angle: number): Q4 {
+  const s = dsin(angle / 2);
+  return { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: dcos(angle / 2) };
+}
+
+/** Orientation whose local +Y is `y` and local +X is as close as possible to `xHint`. */
+export function qFromYX(y: V3, xHint: V3): Q4 {
+  const Y = norm(y);
+  let X = sub(xHint, scale(Y, dot(xHint, Y)));
+  if (len(X) < 1e-6) {
+    const alt = Math.abs(Y.x) < 0.9 ? v3(1, 0, 0) : v3(0, 0, 1);
+    X = sub(alt, scale(Y, dot(alt, Y)));
+  }
+  X = norm(X);
+  return qFromBasis(X, Y, cross(X, Y));
 }

@@ -7,18 +7,16 @@
   "player": {
     "moveSpeed": 4,
     "turnKeySpeed": 2.5,
-    "lookSensitivity": 0.0025,
-    "radius": 0.3,
-    "halfHeight": 0.5
+    "lookSensitivity": 0.0025
   },
   "aim": {
     "sensitivity": 0.004,
-    "reachX": 0.75,
+    "reachX": 0.55,
     "reachY": 0.6,
     "reachZ": 0.55,
     "arcDepth": 0.3,
     "shoulderX": 0.12,
-    "shoulderY": 0.35,
+    "shoulderY": 0.3,
     "bladeUpBias": 0.45,
     "bladeForwardBias": 0.5,
     "edgeTurnRate": 0.35,
@@ -40,12 +38,41 @@
   "pd": {
     "posFrequency": 8,
     "posDampingRatio": 0.85,
-    "maxForce": 500,
+    "maxForce": 900,
     "rotFrequency": 10,
     "rotDampingRatio": 0.85,
     "maxTorque": 60,
     "gravityComp": 1,
-    "velocityFeedforward": 1
+    "velocityFeedforward": 1,
+    "armMassComp": 0.6
+  },
+  "body": {
+    "mass": 70,
+    "standHeight": 0.97,
+    "hoverFrequency": 3.5,
+    "hoverDamping": 0.9,
+    "moveGain": 10,
+    "maxMoveForce": 1200,
+    "uprightFrequency": 5,
+    "uprightDamping": 0.9,
+    "maxUprightTorque": 500,
+    "limbFrequency": 7,
+    "limbDamping": 0.9,
+    "limbMaxTorque": 150,
+    "armFrequency": 9,
+    "armMaxTorque": 120,
+    "torsoTwist": 0.6,
+    "gaitFrequency": 8,
+    "gaitSwing": 0.45,
+    "kneeBend": 0.7,
+    "kneelHeight": 0.55,
+    "crawlHeight": 0.3,
+    "oneLegSpeed": 0.35,
+    "noLegSpeed": 0.15,
+    "oneArmForce": 0.5,
+    "getUpSeconds": 1.2,
+    "getUpBoost": 3,
+    "reaction": 0
   },
   "props": {
     "boxSize": 0.5,
@@ -64,10 +91,10 @@
     "minPieceVolume": 0.00002,
     "cutDrag": 0.15,
     "separation": 0.4,
-    "maxEntities": 400
+    "maxEntities": 400,
+    "minLimbFraction": 0.12
   },
   "combat": {
-    "killSpeed": 5,
     "respawnSeconds": 3
   },
   "camera": {

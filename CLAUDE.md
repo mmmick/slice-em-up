@@ -1,7 +1,8 @@
 # slice em up — project notes
 
-Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (rollback, P2P, up to 4) implemented.**
-User has not yet reported on sword feel; tuning pass still pending.
+Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (rollback, P2P, up to 4)
++ M3 active-ragdoll fighters with dismemberment implemented.** User approved sword feel and MP; ragdoll
+feel not yet playtested.
 
 Live: https://mmmick.github.io/slice-em-up/ (repo `mmmick/slice-em-up`, public).
 Every push to `main` deploys via `.github/workflows/deploy.yml` (npm ci → headless determinism run →
@@ -45,6 +46,9 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   input may carry `cmds` (join/leave). `saveState/loadState` (Rapier snapshot + shallow-copied JS state,
   ~0.1 ms each), `serializeState/deserializeState` (binary for network), `hashState` (meshes excluded).
   Bodies/colliders referenced by **handle** only (wrappers die on restore).
+- `src/sim/skeleton.ts` — 11-bone ragdoll definition in the BODY frame (+X = fighter's LEFT, +Y up,
+  +Z forward; every bone's local +Y points distal→proximal so rest pose = identity). Meshes, mass fractions,
+  joint points, hinge flags, end tags (handL/R, footL/R), vital bones (pelvis/torso/head).
 - `src/sim/slicer.ts` — convex mesh plane slicer on plain arrays: clip triangles, cap with sorted
   intersection ring (collinear points dropped), `fixConvexWinding`. MeshData.capStart marks cut-face tris.
 - `src/net/rollback.ts` — GGPO core: actual inputs per tick/slot, prediction = repeat last input
@@ -73,6 +77,25 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - Every 120 ticks guests send state hash; mismatch (or a correction older than the rollback window)
   → host re-sends full state ("resync"). Host leaving ends the match for guests (no host migration).
 
+## Active ragdoll (M3)
+
+- Every fighter = 11 dynamic convex-hull bodies (no capsule, no character controller). Ball joints at
+  waist/neck/shoulders/hips, revolute (local X) at elbows/knees, contacts between jointed bodies off,
+  and a slot's own parts/sword never collide with each other (collision groups).
+- Balance assist on the pelvis: ground raycast + hover spring (height = standHeight / kneelHeight /
+  crawlHeight by legs left) + horizontal force toward WASD velocity. Upright PD torques on pelvis + torso
+  (torso twists toward aimU), capped so big hits can knock you over; getUpBoost ramps up while fallen.
+- Limb PD (`drive`): torque toward a target world orientation; `body.reaction` = fraction applied back
+  to the parent (0 = pure assist; >0 made the pelvis tip over during slashes).
+- Legs: gait phase advanced by speed, thigh swing + knee bend about the yaw-frame left axis.
+- Arms: two-bone IK (sqrt only) from the shoulder to the sword's TARGET grip points; hinge axis =
+  arm-plane normal so the elbow revolute stays consistent. Both forearms are ball-jointed to the sword
+  grip (`grip` joints) = two-handed katana. Sword PD uses sword mass + armMassComp·arm mass.
+- Spawn: sword target first, arms IK'd to it, all joints built from actual placements (no snapping).
+  Respawn removes the slot's whole ragdoll + severed pieces + sword and spawns fresh.
+- Perf (Node): 4 ragdolls step 0.76 ms, save 0.35 ms, load 0.56 ms, snapshot ~475 KB; worst 15-tick
+  rollback ≈ 17 ms.
+
 ## Combat / cutting rules
 
 - Cut: blade collider touching a cuttable prop, relative speed at contact ≥ cutting.cutSpeedThreshold,
@@ -82,9 +105,13 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   per sword per tick, capped by cutting.maxEntities.
 - Bamboo: 4 groves × stalksPerGrove stalks × segments, all fixed. Cutting a rooted segment keeps the
   lower piece fixed and makes everything above dynamic.
-- Kill (Bushido style): blade contact with another player's capsule at ≥ combat.killSpeed → dead,
-  lies down, sword goes limp, respawn after respawnSeconds at slot spawn. Simultaneous hits both count.
-- Collision groups: per-slot player/sword bits; own sword ignores own body; swords clash.
+- Body parts are cut by the same rule; each piece must keep ≥ minLimbFraction of the part's volume
+  (so grazes don't sever). Joints of the cut part move to whichever piece holds their anchor; the
+  hand/foot `tip` point decides which piece keeps the end tag. Then reachability from the pelvis
+  (non-grip joints) sets `attached`; detached hands release the sword.
+- Effects: cut through head/torso/pelvis = death (attacker +1 kill). 1 arm left = sword force × oneArmForce;
+  0 arms = sword dropped. 1 leg = kneel + oneLegSpeed; 0 legs = crawl. Dead = all motors off (limp ragdoll).
+- Collision groups: per-slot body/sword bits; own sword ignores own body; swords clash.
 
 ## Sword control (Milestone 1 design)
 
@@ -103,7 +130,11 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 - 2026-12-14: user asked "continue with mvp, also add multiplayer" and chose: P2P WebRTC (no server),
   rollback netcode, Bushido-style 1-hit kills, up to 4 players. Star topology through host, join via
   host command, spectate when full, auto-resync on desync, worker timer for hidden tabs = my calls.
-- Out of scope still: ragdolls, enemies/AI, art, sound, menus beyond the tiny lobby bar.
+- 2026-12-14: user approved sword feel, asked for limbed bodies with ragdoll physics and chose: active
+  ragdoll (Half Sword style), limb effects (head/torso cut kills, arm loss weakens/disarms, leg loss
+  kneels/crawls), cuts anywhere along a limb, two-handed katana. Balance assist via hover spring +
+  capped upright torque, reaction torque default 0, arm-mass compensation = my calls.
+- Out of scope still: enemies/AI, art, sound, menus beyond the tiny lobby bar.
 
 ---
 

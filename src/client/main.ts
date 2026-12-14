@@ -236,6 +236,11 @@ async function main(): Promise<void> {
       `force  ${bar(d.forceUsed)}\n` +
       `torque ${bar(d.torqueUsed)}\n` +
       `aim ${d.aimU.toFixed(2)}, ${d.aimV.toFixed(2)}${input.lookMode ? '  [look]' : ''}`;
+    const meP = slot >= 0 ? sim.players[slot] : undefined;
+    if (meP?.active && meP.alive) {
+      txt += `
+arms ${meP.arms}/2${meP.arms === 0 ? ' DISARMED' : meP.arms === 1 ? ' (one-handed)' : ''}  legs ${meP.legs}/2${meP.legs === 0 ? ' CRAWLING' : meP.legs === 1 ? ' (kneeling)' : ''}`;
+    }
     if (st.role !== 'solo') {
       txt +=
         `\n\n${st.role} · ${st.status}\n` +

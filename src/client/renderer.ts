@@ -6,12 +6,13 @@ const ROLE_COLOR: Record<PartRole, number> = {
   post: 0x8a6a48,
   box: 0xc8873a,
   bamboo: 0x6f9a3a,
-  player: 0x5b7bb3,
+  body: 0x5b7bb3,
+  head: 0xd9b38c,
   grip: 0x2b2018,
   guard: 0xb8963c,
   blade: 0xd6dde6,
 };
-const CUT_FACE: Partial<Record<PartRole, number>> = { bamboo: 0xe8dca0, box: 0xf0c890 };
+const CUT_FACE: Partial<Record<PartRole, number>> = { bamboo: 0xe8dca0, box: 0xf0c890, body: 0x9a1b1b, head: 0x9a1b1b };
 export const SLOT_COLORS = [0x5b7bb3, 0xc0504d, 0x5fa55a, 0xd8b84a];
 export const SLOT_CSS = ['#7fa3e0', '#e07a76', '#86cf80', '#f0d470'];
 
@@ -88,8 +89,9 @@ export class Renderer {
 
   /** Shift current -> previous and read the sim's current entity transforms. */
   capture(sim: Sim): void {
+    // keep following the last known pelvis while dead (it may have been cut away)
     const follow = sim.playerEntityId(this.localSlot >= 0 ? this.localSlot : 0);
-    this.followId = follow >= 0 ? follow : sim.playerEntityId(sim.players.findIndex((p) => p.active));
+    if (follow >= 0) this.followId = follow;
     const seen = new Set<number>();
     for (const e of sim.entities) {
       seen.add(e.id);
@@ -155,20 +157,17 @@ export class Renderer {
   private buildObject(e: EntityView): THREE.Object3D {
     const group = new THREE.Group();
     group.name = `${e.kind}#${e.id}`;
-    const isMe = e.slot >= 0 && e.slot === this.localSlot;
-    for (const part of e.parts) group.add(this.buildPart(part, e.slot, isMe && e.kind === 'player'));
-    if (e.kind === 'player') {
-      const nose = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.18), new THREE.MeshStandardMaterial({ color: 0x223355 }));
-      nose.position.set(0, 0.45, 0.28);
-      group.add(nose);
-    }
+    // my own head/torso are see-through so they never hide the sword
+    const seeThrough = e.slot >= 0 && e.slot === this.localSlot && e.kind === 'body' && e.attached &&
+      (e.bone === 'head' || e.bone === 'torso');
+    for (const part of e.parts) group.add(this.buildPart(part, e.slot, seeThrough));
     return group;
   }
 
   private buildPart(part: ShapePart, slot: number, seeThrough: boolean): THREE.Mesh {
     const s = part.shape;
     let color = ROLE_COLOR[part.role];
-    if (slot >= 0 && (part.role === 'player' || part.role === 'grip')) color = SLOT_COLORS[slot] ?? color;
+    if (slot >= 0 && (part.role === 'body' || part.role === 'grip')) color = SLOT_COLORS[slot] ?? color;
     const mat = new THREE.MeshStandardMaterial({
       color,
       roughness: part.role === 'blade' ? 0.25 : 0.8,
