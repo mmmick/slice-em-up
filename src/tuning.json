@@ -134,6 +134,7 @@
     "getUpSeconds": 1.2,
     "getUpBoost": 3,
     "reaction": 0,
+    "yawHoldFrequency": 3,
     "jointLimits": 1,
     "elbowFlex": 2.6,
     "elbowHyper": 0.17,

@@ -63,6 +63,7 @@ const RANGES: Record<string, Range> = {
   'body.armFrequency': [0.5, 20],
   'body.armMaxTorque': [0, 1000, 1],
   'body.reaction': [0, 1],
+  'body.yawHoldFrequency': [0, 5],
   'body.jointLimits': [0, 1, 1],
   'body.elbowFlex': [0.5, 3.1],
   'body.elbowHyper': [0, 1],

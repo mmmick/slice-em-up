@@ -39,6 +39,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Spawn protection (`combat.spawnProtectSeconds` 1.5, body uncuttable, pulsing glow) | done | screenshot |
 | Tatami straw mats (3 on stands north of centre, spawn-group type 'mat', 2 fixed segments, `mats.*` tuning, straw template/colours/cut face/chips/sound) | done | screenshot: ×5 combo |
 | Lobby "Blade" preset (Katana / Nodachi / Wakizashi; sword tuning, rebuilt live), HUD cleanup (F3 stats, H help), title card | done | headless swap test; real 2-tab WebRTC: 0 desyncs |
+| Pelvis heading hold (`body.yawHoldFrequency` 3 Hz, yaw-only PD): stride yaw sway 17.7° → ~5° (≥ 4.5 Hz goes unstable with the joint chain) | done | clear-path walk/sprint measure |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -54,7 +55,7 @@ Waiting on user playtest of M4 + M5. Likely tuning asks:
 - Mouse5 untested on real hardware (F is the fallback).
 
 Known gaps / ideas (not requested yet — ask before doing):
-- Shoulders/hips/neck/waist are unlimited ball joints. Body still yaws ~11° per stride.
+- Shoulders/hips/neck/waist are unlimited ball joints.
 - Rollback cost: 4 ragdolls ≈ 0.76 ms/tick, worst 15-tick rollback ≈ 17 ms, serialized state ~685 KB
   with 4 players (was 762 before the 8-sided bamboo hulls; bamboo hulls are a big part). Optimise if MP stutters.
 - Determinism only verified Chrome + Node (Windows x64, Linux CI). Firefox/Safari/ARM untested.
@@ -261,7 +262,7 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
   blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow, unit tests,
-  solo kill slow-mo, blunt-hit sounds. PROTOCOL 13.
+  solo kill slow-mo, blunt-hit sounds. PROTOCOL 14.
 - Out of scope still: menus beyond the tiny lobby bar.
 
 ---

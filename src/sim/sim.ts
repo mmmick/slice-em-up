@@ -1223,6 +1223,20 @@ export class Sim {
     const twist = -pose.hand.x * B.torsoTwist; // sword to the right => torso turns right
     const lean = sliding ? qAxisAngle(left, -0.3) : IDENTITY; // lean back on the knees
     this.drive(pelvis, yq, B.uprightFrequency, B.uprightDamping, B.maxUprightTorque * getUp);
+    // extra heading hold: foot friction off the centre line yawed the hips ~25 degrees per stride
+    if (B.yawHoldFrequency > 0 && p.fallenTicks === 0) {
+      const f = qRotate(pb.rotation(), v3(0, 0, 1));
+      const fl = Math.sqrt(f.x * f.x + f.z * f.z);
+      if (fl > 0.3) {
+        const tx = dsin(p.yaw), tz = dcos(p.yaw);
+        const sinErr = (f.z * tx - f.x * tz) / fl; // (actual x target).y on the ground plane
+        const wy = pb.angvel().y;
+        const acc = pdAcc(v3(0, sinErr, 0), v3(0, -wy, 0), B.yawHoldFrequency, 1).y;
+        const I = pb.effectiveAngularInertia();
+        const ty = Math.max(-B.maxUprightTorque, Math.min(B.maxUprightTorque, I.m22 * acc * 4));
+        pb.addTorque(v3(0, ty, 0), true);
+      }
+    }
     const torso = bones.get('torso');
     if (torso) this.drive(torso, qMul(lean, yawQuat(p.yaw + twist)), B.uprightFrequency, B.uprightDamping, B.maxUprightTorque * getUp);
     const head = bones.get('head');
