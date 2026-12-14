@@ -298,6 +298,7 @@ export function swordPart(role: 'grip' | 'guard' | 'blade', hx: number, hy: numb
     const g = new THREE.Group();
     const blade = new THREE.Mesh(bladeGeometry(hy * 2, hz * 2, hx * 2),
       new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.22 }));
+    blade.name = 'blade';
     g.add(blade);
     // habaki collar at the base
     const hab = new THREE.Mesh(new THREE.BoxGeometry(hx * 2.6, 0.03, hz * 2.1), new THREE.MeshStandardMaterial({ color: 0xc9a443, metalness: 0.8, roughness: 0.35 }));

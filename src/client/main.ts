@@ -40,6 +40,7 @@ async function main(): Promise<void> {
       hitStopUntil = performance.now() + tuning.camera.hitStopMs;
     }
     if (e.t === 'cut' && me >= 0 && e.by === me) onMyCut(performance.now());
+    if (e.t === 'cut' && (e.role === 'body' || e.role === 'head')) renderer.bloodySword(e.by, 0.45);
     if (e.t === 'kill') {
       const sim = session.sim;
       const name = (s: number): string => {

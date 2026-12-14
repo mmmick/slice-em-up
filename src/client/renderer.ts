@@ -45,6 +45,15 @@ export class Renderer {
   readonly fx: Fx;
   private readonly scenery: Scenery;
   private captures = 0;
+  /** blood on each slot's blade, 0..1, fades over time */
+  private readonly blood = [0, 0, 0, 0];
+  private readonly steel = new THREE.Color(1, 1, 1);
+  private readonly gore = new THREE.Color(0.55, 0.05, 0.04);
+
+  /** A flesh cut by `slot`: smear its blade. */
+  bloodySword(slot: number, amount: number): void {
+    if (slot >= 0 && slot < this.blood.length) this.blood[slot] = Math.min(1, this.blood[slot]! + amount);
+  }
   /** despawned props shrinking away: object + start time */
   private dying: { obj: THREE.Object3D; t0: number }[] = [];
   private followId = -1;
@@ -200,9 +209,17 @@ export class Renderer {
       if (t.kind === 'sword') {
         swords.add(id);
         this.fx.swordFrame(id, t.obj, baseY, tipY, now, 0xffffff);
+        const b = this.blood[t.slot] ?? 0;
+        const blade = t.obj.getObjectByName('blade') as THREE.Mesh | undefined;
+        if (blade) {
+          const m = blade.material as THREE.MeshStandardMaterial;
+          m.color.copy(this.steel).lerp(this.gore, b * 0.85);
+          m.roughness = 0.22 + b * 0.4;
+        }
       }
     }
     this.fx.pruneTrails(swords);
+    for (let s = 0; s < this.blood.length; s++) this.blood[s] = Math.max(0, this.blood[s]! - (dtMs / 1000) / 25);
     for (const t of this.tracked.values()) {
       if (t.grow === undefined) continue;
       const k = Math.min(1, (now - t.grow) / 900);
