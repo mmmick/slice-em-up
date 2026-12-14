@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
+import { Scenery } from './scenery';
 import { endEffector, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
@@ -42,6 +43,7 @@ export class Renderer {
   /** every entity id ever drawn (for one-shot effects that must not repeat on rollback rebuilds) */
   private everSeen = new Set<number>();
   readonly fx: Fx;
+  private readonly scenery: Scenery;
   private captures = 0;
   /** despawned props shrinking away: object + start time */
   private dying: { obj: THREE.Object3D; t0: number }[] = [];
@@ -70,8 +72,8 @@ export class Renderer {
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 300);
-    this.scene.background = new THREE.Color(0x9fb4c8);
-    this.scene.fog = new THREE.Fog(0x9fb4c8, 25, 70);
+    this.scene.background = new THREE.Color(0xd6d8d0);
+    this.scene.fog = new THREE.Fog(0xd2d6cf, 30, 170);
 
     // soft image-based light so metal (the blade) has something to reflect
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -89,6 +91,7 @@ export class Renderer {
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.sun.target);
     this.fx = new Fx(this.scene);
+    this.scenery = new Scenery(this.scene, new THREE.Vector3(6, 12, 4));
 
     const grid = new THREE.GridHelper(80, 40, 0x4a5243, 0x56604d);
     grid.position.y = 0.003;
@@ -214,6 +217,7 @@ export class Renderer {
       return true;
     });
     this.fx.update(dtMs, now);
+    this.scenery.update(dtMs, this.camera.position);
     this.updateCamera(a, tuning);
     const sh = this.fx.takeShake(dtMs / 1000);
     if (sh > 0) {
