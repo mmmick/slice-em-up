@@ -202,11 +202,62 @@ export class Sfx {
     o.stop(t + dur + 0.05);
   }
 
-  /** Struck steel: a few inharmonic partials with different decays. */
-  private ring(out: AudioNode, base: number, vol: number, len: number): void {
-    const parts: [number, number, number][] = [[1, 1, 1], [2.32, 0.6, 0.7], [3.86, 0.4, 0.5], [5.41, 0.25, 0.35], [8.1, 0.12, 0.2]];
-    for (const [r, v, d] of parts) this.tone(out, 'sine', base * r, base * r * 0.995, len * d, vol * v);
-    this.noiseBurst(out, 'highpass', 3500, 0.7, 0.03, vol * 1.2);
+  /**
+   * Struck steel, modal style: a short noise strike excites a bank of narrow resonators at inharmonic,
+   * per-hit randomised frequencies (like a real blade's bending modes), so it rings noisy and metallic
+   * instead of as clean sine tones. `len` = ring time, `bright` shifts the modes up.
+   */
+  private ring(out: AudioNode, base: number, vol: number, len: number, bright = 1): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    // excitation: ~12 ms of noise
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const ex = ctx.createGain();
+    ex.gain.setValueAtTime(1, t);
+    ex.gain.exponentialRampToValueAtTime(0.001, t + 0.012);
+    src.connect(ex);
+    src.start(t, Math.random() * 1.5, 0.05);
+    // blade-like mode ratios (free bar ~ (2n+1)^2 spacing, squashed) with jitter
+    const ratios = [1, 1.52, 2.31, 2.94, 3.71, 4.66, 5.83, 7.1];
+    for (let i = 0; i < ratios.length; i++) {
+      const f = base * bright * ratios[i]! * (0.97 + Math.random() * 0.06);
+      if (f > 15000) continue;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = 60 + Math.random() * 90; // narrow = longer ring
+      const g = ctx.createGain();
+      const amp = vol * 9 * (i === 0 ? 0.5 : 1) / (1 + i * 0.35);
+      const dec = len * (0.25 + Math.random() * 0.75) / (1 + i * 0.25);
+      g.gain.setValueAtTime(amp, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + dec);
+      ex.connect(bp).connect(g).connect(out);
+    }
+    this.noiseBurst(out, 'highpass', 2500, 0.7, 0.035, vol * 1.1); // the crack of contact
+  }
+
+  /** Steel on steel: strike crack + body knock + modal ring + a short edge scrape. */
+  private clang(out: AudioNode, v: number, parry: boolean): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    this.tone(out, 'sine', 380 + Math.random() * 80, 220, 0.07, (parry ? 0.55 : 0.35) * v); // body knock
+    this.ring(out, 1300 + Math.random() * 700, parry ? 0.85 : 0.25 + 0.4 * v, parry ? 1.4 : 0.35 + 0.6 * v, parry ? 1.15 : 1);
+    // scrape: band-limited noise sliding down as the edges grind past each other
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 6;
+    const dur = 0.08 + Math.random() * 0.12;
+    bp.frequency.setValueAtTime(5200 + Math.random() * 1500, t);
+    bp.frequency.exponentialRampToValueAtTime(2400, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime((parry ? 0.6 : 0.45) * v, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    src.connect(bp).connect(g).connect(out);
+    src.start(t, Math.random() * 1.5, dur + 0.05);
   }
 
   event(e: SimEvent): void {
@@ -238,12 +289,11 @@ export class Sfx {
       }
       case 'clash': {
         const v = Math.min(1, e.speed / 14);
-        this.ring(out, 1150 + Math.random() * 500, 0.12 + 0.35 * v, 0.5 + v * 0.8);
+        this.clang(out, v, false);
         break;
       }
       case 'parry':
-        this.ring(out, 1650 + Math.random() * 200, 0.6, 1.6);
-        this.ring(out, 2470, 0.25, 1.1);
+        this.clang(out, 1, true);
         break;
       case 'hit': {
         const v = Math.min(1, e.speed / 10);
