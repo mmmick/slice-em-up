@@ -38,6 +38,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Bamboo leaf fans on the top segment (cut pieces keep `seg`; EntityView exposes it), empty saya at the left hip, bloody blades | done | screenshots |
 | Spawn protection (`combat.spawnProtectSeconds` 1.5, body uncuttable, pulsing glow) | done | screenshot |
 | Tatami straw mats (3 on stands north of centre, spawn-group type 'mat', 2 fixed segments, `mats.*` tuning, straw template/colours/cut face/chips/sound) | done | screenshot: ×5 combo |
+| Lobby "Blade" preset (Katana / Nodachi / Wakizashi; sword tuning, rebuilt live), HUD cleanup (F3 stats, H help), title card | done | headless swap test; real 2-tab WebRTC: 0 desyncs |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps

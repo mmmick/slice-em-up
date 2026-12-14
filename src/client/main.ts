@@ -146,17 +146,13 @@ async function main(): Promise<void> {
       span.textContent = s;
       netEl.append(span);
     };
-    // dummy presets (host / solo only; guests can't change tuning)
-    const dummySelect = (): void => {
-      const presets: Record<string, Partial<typeof tuning.bots>> = {
-        Off: { count: 0 },
-        Training: { count: 1, approach: 1, block: 1, parry: 0, attack: 0 },
-        Sparring: { count: 1, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 2.2, parryChance: 0.5 },
-        'Duel x3': { count: 3, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 1.6, parryChance: 0.6 },
-      };
-      const cur = Object.entries(presets).find(([, p]) => Object.entries(p).every(([k, v]) => tuning.bots[k as keyof typeof tuning.bots] === v))?.[0];
+    // presets over a tuning section (host / solo only; guests can't change tuning)
+    const presetSelect = <K extends 'bots' | 'sword'>(label: string, section: K, presets: Record<string, Partial<(typeof tuning)[K]>>,
+      after?: (p: Partial<(typeof tuning)[K]>) => void): void => {
+      const target = tuning[section] as Record<string, number>;
+      const cur = Object.entries(presets).find(([, p]) => Object.entries(p).every(([k, v]) => target[k] === v))?.[0];
       const sel = document.createElement('select');
-      sel.title = 'AI dummies';
+      sel.title = label;
       for (const name of Object.keys(presets)) {
         const o = document.createElement('option');
         o.value = o.textContent = name;
@@ -172,17 +168,32 @@ async function main(): Promise<void> {
       sel.onchange = () => {
         const p = presets[sel.value];
         if (!p) return;
-        Object.assign(tuning.bots, p);
-        // a host picking dummies wants them in the match with friends too
-        if (session.role === 'host') tuning.bots.online = p.count ? 1 : 0;
+        Object.assign(target, p);
+        after?.(p);
         panel.refresh();
         session.tuningChanged();
         sel.blur(); // keep keyboard shortcuts working
       };
       const lab = document.createElement('span');
-      lab.textContent = 'Dummies';
+      lab.textContent = label;
       lab.style.opacity = '0.75';
       netEl.append(lab, sel);
+    };
+    const dummySelect = (): void => {
+      presetSelect('Dummies', 'bots', {
+        Off: { count: 0 },
+        Training: { count: 1, approach: 1, block: 1, parry: 0, attack: 0 },
+        Sparring: { count: 1, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 2.2, parryChance: 0.5 },
+        'Duel x3': { count: 3, approach: 1, block: 1, parry: 1, attack: 1, attackCooldown: 1.6, parryChance: 0.6 },
+      }, (p) => {
+        // a host picking dummies wants them in the match with friends too
+        if (session.role === 'host') tuning.bots.online = p.count ? 1 : 0;
+      });
+      presetSelect('Blade', 'sword', {
+        Katana: { bladeLength: 0.95, bladeWidth: 0.045, bladeThickness: 0.012, gripLength: 0.25, bladeMass: 0.9, hiltMass: 0.35 },
+        Nodachi: { bladeLength: 1.3, bladeWidth: 0.05, bladeThickness: 0.013, gripLength: 0.36, bladeMass: 1.45, hiltMass: 0.5 },
+        Wakizashi: { bladeLength: 0.55, bladeWidth: 0.04, bladeThickness: 0.011, gripLength: 0.18, bladeMass: 0.5, hiltMass: 0.25 },
+      });
     };
     if (session.role === 'solo') {
       text('Solo');
