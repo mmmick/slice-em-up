@@ -116,8 +116,14 @@ interface PlayerState {
   deaths: number;
   lastKiller: number;
   yaw: number;
+  /** where the mouse wants the sword (aim disc) */
   aimU: number;
   aimV: number;
+  /** where the swing actually is: chases aim with capped speed/acceleration (+ its velocity) */
+  swU: number;
+  swV: number;
+  swVU: number;
+  swVV: number;
   edge: V3;
   prevHand: V3 | null;
   prevTargetCom: V3 | null;
@@ -338,7 +344,7 @@ export class Sim {
   private blankPlayer(slot: number): PlayerState {
     return {
       slot, active: false, alive: false, respawnTicks: 0, kills: 0, deaths: 0, lastKiller: -1,
-      yaw: 0, aimU: 0, aimV: 0, edge: v3(0, -1, 0), prevHand: null, prevTargetCom: null, prevTargetRot: null,
+      yaw: 0, aimU: 0, aimV: 0, swU: 0, swV: 0, swVU: 0, swVV: 0, edge: v3(0, -1, 0), prevHand: null, prevTargetCom: null, prevTargetRot: null,
       swordEnt: -1, pelvisEnt: -1, swordKey: '', lastCut: null, gait: 0, fallenTicks: 0, arms: 0, legs: 0,
       stance: 1, prevBtn: 0, guarding: false, guardStart: -1000, guardAngle: 0, guardLift: 0,
       power: 'idle', powerStance: 1, powerTicks: 0, stunTicks: 0, airTicks: 0, jumpCd: 0, slideTicks: 0, parries: 0,
@@ -597,6 +603,10 @@ export class Sim {
     p.yaw = sp.yaw;
     p.aimU = 0;
     p.aimV = 0;
+    p.swU = 0;
+    p.swV = 0;
+    p.swVU = 0;
+    p.swVV = 0;
     p.edge = v3(0, -1, 0);
     p.prevHand = null;
     p.prevTargetCom = null;
@@ -726,7 +736,7 @@ export class Sim {
     const m = t.moves;
     if (p.power === 'charge') return powerPose(p.powerStance, 'charge', 0, m.powerSpeed);
     if (p.power === 'release') return powerPose(p.powerStance, 'release', p.powerTicks, m.powerSpeed);
-    const base = p.guarding ? guardPose(t, p.guardAngle, p.guardLift) : swingPose(t, p.stance, p.aimU, p.aimV);
+    const base = p.guarding ? guardPose(t, p.guardAngle, p.guardLift) : swingPose(t, p.stance, p.swU, p.swV);
     if (p.power === 'recover') {
       const rec = Math.max(1, Math.round(m.recoverSeconds * TICK_RATE));
       const end = powerPose(p.powerStance, 'release', 1e9, m.powerSpeed);
@@ -989,6 +999,7 @@ export class Sim {
       p.aimU -= p.aimU * k;
       p.aimV -= p.aimV * k;
     }
+    this.followSwing(p);
     const pose = this.localPose(p);
 
     // ---- heading
@@ -1105,6 +1116,42 @@ export class Sim {
         if (fore) this.drive(fore, ap.fore.rot, B.armFrequency, B.limbDamping, armTorque, upper);
       }
     }
+  }
+
+  /**
+   * The swing point chases the mouse aim like a body would: a critically damped spring with capped
+   * acceleration and speed. Fast flicks become a wind-up, a committed arc and a deceleration instead
+   * of an instant teleport of the target (which made swings too quick and wobbly).
+   */
+  private followSwing(p: PlayerState): void {
+    const a = this.tuning.aim;
+    if (a.swingFollow <= 0) {
+      p.swU = p.aimU;
+      p.swV = p.aimV;
+      p.swVU = 0;
+      p.swVV = 0;
+      return;
+    }
+    const w = 2 * PI * a.swingFollow;
+    const kp = w * w, kd = 2 * w;
+    const den = 1 + kd * DT + kp * DT * DT;
+    let au = (kp * (p.aimU - p.swU) - (kp * DT + kd) * p.swVU) / den;
+    let av = (kp * (p.aimV - p.swV) - (kp * DT + kd) * p.swVV) / den;
+    const al = Math.sqrt(au * au + av * av);
+    if (al > a.swingAccel && al > 0) {
+      au *= a.swingAccel / al;
+      av *= a.swingAccel / al;
+    }
+    let vu = p.swVU + au * DT, vv = p.swVV + av * DT;
+    const vl = Math.sqrt(vu * vu + vv * vv);
+    if (vl > a.swingSpeed && vl > 0) {
+      vu *= a.swingSpeed / vl;
+      vv *= a.swingSpeed / vl;
+    }
+    p.swVU = vu;
+    p.swVV = vv;
+    p.swU += vu * DT;
+    p.swV += vv * DT;
   }
 
   /** Sword PD toward the pose. Returns the world target (null when disarmed). */

@@ -21,6 +21,9 @@ const RANGES: Record<string, Range> = {
   'aim.edgeTurnRate': [0, 1],
   'aim.edgeMinSpeed': [0, 5],
   'aim.edgeAssist': [0, 1],
+  'aim.swingFollow': [0, 15],
+  'aim.swingSpeed': [0.5, 30],
+  'aim.swingAccel': [1, 300],
   'aim.edgeRollFrequency': [1, 40],
   'aim.returnToCenter': [0, 10],
 

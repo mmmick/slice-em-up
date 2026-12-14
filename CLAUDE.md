@@ -19,11 +19,14 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Idle sword buzz fix (stable PD, armMassComp 0.3) | done; may have changed sword feel | idle tip 9.3 → 0.01 m/s |
 | M5 cutting fix: edge assist + wrist roll, speed-scaled edge tolerance, blade-plane cuts, ghosted pieces, contact-point bug | done, **not playtested** | headless swing sweeps (cuts up, flat rejects down) |
 | M5 hi-res models: fighters (gi/hakama/headband), round bamboo w/ nodes, crates, straight blade + tsuba + wrapped grip, hands/feet, env lighting | done | Node frame check (≤4 mm vs hulls), browser screenshots |
+| LMB swing smoothing: swing point chases mouse aim (critically damped, capped speed/accel); sword PD ζ 0.85→1 | done, **not playtested** | edge-to-edge flick tip 40→14 m/s, velocity reversals 2-4→0 |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
 
 Waiting on user playtest of M4 + M5. Likely tuning asks:
+- LMB swing pace: `aim.swingSpeed` (12 disc units/s = top speed), `aim.swingAccel` (80 = how fast it gets
+  there), `aim.swingFollow` (3.5 Hz = how tightly it chases the mouse; 0 = old instant behaviour).
 - Cut ease: `cutting.cutSpeedThreshold` (6), `fastCutSpeed` (14) / `fastEdgeTolerance` (0.97) = how off-angle a hard
   hit may be and still cut, `ghostSeconds`, `aim.edgeAssist` / `aim.edgeRollFrequency` (wrist roll strength).
 - Power strikes are very fast (chop/rising/sweep tip 44-55 m/s, thrust ~11): `moves.powerBoost`, `moves.powerSpeed`.
@@ -196,7 +199,8 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 
 - Player: kinematic capsule + KinematicCharacterController. Local frame x=right, y=up, z=forward
   (LEFT-handed in world; cross products are done in world). yaw 0 faces +Z; right = (-cos yaw, 0, sin yaw).
-- Aim: mouse moves (u,v) on a unit disc. Hand target (player-local) =
+- Aim: mouse moves (aimU,aimV) on a unit disc = intent. The swing point (swU,swV) chases it (`followSwing`:
+  stable spring, accel clamp `swingAccel`, speed clamp `swingSpeed`) and drives the pose. Hand target (player-local) =
   (shoulderX + u·reachX, shoulderY + v·reachY, reachZ − arcDepth·(u²+v²)).
 - Blade axis = normalize(hand − shoulder + (0, bladeUpBias, bladeForwardBias)). Edge (sword local +Z)
   turns toward the hand's motion direction, projected ⟂ to the axis → blade plane = future cut plane.
@@ -222,6 +226,8 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   samurai-ish palette, straight double-bevel blade (edge is sign-agnostic now, a curved one-edged katana would
   visibly swing spine-first), block-only dummies can't wound. Net PROTOCOL = 4. Dev-only `window.__script =
   (tick) => Partial<InputFrame>` hook for automated browser checks.
+- 2026-12-14: user: LMB swings "too quick and wobbly, should look closer to proper swings". Swing follower
+  + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - Out of scope still: sound, menus beyond the tiny lobby bar.
 
 ---

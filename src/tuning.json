@@ -18,6 +18,9 @@
     "edgeTurnRate": 0.35,
     "edgeMinSpeed": 0.8,
     "returnToCenter": 0,
+    "swingFollow": 3.5,
+    "swingSpeed": 12,
+    "swingAccel": 80,
     "edgeAssist": 0.5,
     "edgeRollFrequency": 20
   },
@@ -94,10 +97,10 @@
   },
   "pd": {
     "posFrequency": 8,
-    "posDampingRatio": 0.85,
+    "posDampingRatio": 1,
     "maxForce": 900,
     "rotFrequency": 10,
-    "rotDampingRatio": 0.85,
+    "rotDampingRatio": 1,
     "maxTorque": 60,
     "gravityComp": 1,
     "velocityFeedforward": 1,
