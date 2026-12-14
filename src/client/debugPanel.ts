@@ -20,6 +20,8 @@ const RANGES: Record<string, Range> = {
   'aim.shoulderY': [-0.5, 1],
   'aim.edgeTurnRate': [0, 1],
   'aim.edgeMinSpeed': [0, 5],
+  'aim.edgeAssist': [0, 1],
+  'aim.edgeRollFrequency': [1, 40],
   'aim.returnToCenter': [0, 10],
 
   'sword.bladeLength': [0.3, 1.8],
@@ -116,6 +118,9 @@ const RANGES: Record<string, Range> = {
 
   'cutting.cutSpeedThreshold': [0, 30],
   'cutting.edgeTolerance': [0, 1],
+  'cutting.fastCutSpeed': [1, 60],
+  'cutting.fastEdgeTolerance': [0, 1],
+  'cutting.ghostSeconds': [0, 1],
   'cutting.minPieceVolume': [0.000001, 0.001, 0.000001],
   'cutting.cutDrag': [0, 1],
   'cutting.separation': [0, 5],

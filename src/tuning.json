@@ -17,7 +17,9 @@
     "shoulderY": 0.3,
     "edgeTurnRate": 0.35,
     "edgeMinSpeed": 0.8,
-    "returnToCenter": 0
+    "returnToCenter": 0,
+    "edgeAssist": 0.5,
+    "edgeRollFrequency": 20
   },
   "stance1": {
     "handX": 0,
@@ -143,8 +145,11 @@
   "cutting": {
     "cutSpeedThreshold": 6,
     "edgeTolerance": 0.75,
-    "minPieceVolume": 0.00002,
+    "fastCutSpeed": 14,
+    "fastEdgeTolerance": 0.97,
+    "minPieceVolume": 2e-05,
     "cutDrag": 0.15,
+    "ghostSeconds": 0.15,
     "separation": 0.4,
     "maxEntities": 400,
     "minLimbFraction": 0.12

@@ -2,7 +2,8 @@
 
 Status (2026-12-14): **M1 sword feel + M2 bamboo cutting + online multiplayer (rollback, P2P, up to 4)
 + M3 active-ragdoll fighters with dismemberment + M4 moveset (stances, power moves, guard/parry, impale,
-jump/sprint/knee slide) and solo AI dummies implemented.** Moveset feel not yet playtested.
+jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render models (simple hull colliders)
++ cutting fix (hard hits no longer bounce off bamboo).** Moveset feel not yet playtested.
 
 ## Progress
 
@@ -16,10 +17,15 @@ jump/sprint/knee slide) and solo AI dummies implemented.** Moveset feel not yet 
 | M4 moveset: stances 1-4, power moves, guard/parry, impale, jump/sprint/slide | done, **not playtested** | headless tests, browser screenshots |
 | Solo AI dummies (approach/block/parry/attack, reset) | done, **not playtested** | headless + determinism check |
 | Idle sword buzz fix (stable PD, armMassComp 0.3) | done; may have changed sword feel | idle tip 9.3 → 0.01 m/s |
+| M5 cutting fix: edge assist + wrist roll, speed-scaled edge tolerance, blade-plane cuts, ghosted pieces, contact-point bug | done, **not playtested** | headless swing sweeps (cuts up, flat rejects down) |
+| M5 hi-res models: fighters (gi/hakama/headband), round bamboo w/ nodes, crates, straight blade + tsuba + wrapped grip, hands/feet, env lighting | done | Node frame check (≤4 mm vs hulls), browser screenshots |
+| Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
 
-Waiting on user playtest of M4. Likely tuning asks:
+Waiting on user playtest of M4 + M5. Likely tuning asks:
+- Cut ease: `cutting.cutSpeedThreshold` (6), `fastCutSpeed` (14) / `fastEdgeTolerance` (0.97) = how off-angle a hard
+  hit may be and still cut, `ghostSeconds`, `aim.edgeAssist` / `aim.edgeRollFrequency` (wrist roll strength).
 - Power strikes are very fast (chop/rising/sweep tip 44-55 m/s, thrust ~11): `moves.powerBoost`, `moves.powerSpeed`.
 - Parry window fairness (`moves.parryWindow` 0.2 s), stun length, dummy reaction/parry chance.
 - Sword feel after the stable-PD switch (`pd.*`); stance poses (`stance1..4`), guard pose.
@@ -27,8 +33,8 @@ Waiting on user playtest of M4. Likely tuning asks:
 
 Known gaps / ideas (not requested yet — ask before doing):
 - Dead ragdolls have no joint limits (knees/elbows can bend backward); body still yaws ~11° per stride.
-- Rollback cost: 4 ragdolls ≈ 0.76 ms/tick, worst 15-tick rollback ≈ 17 ms, snapshot ~475 KB
-  (bamboo hulls are a big part). Optimise if MP stutters.
+- Rollback cost: 4 ragdolls ≈ 0.76 ms/tick, worst 15-tick rollback ≈ 17 ms, serialized state ~685 KB
+  with 4 players (was 762 before the 8-sided bamboo hulls; bamboo hulls are a big part). Optimise if MP stutters.
 - Determinism only verified Chrome + Node (Windows x64, Linux CI). Firefox/Safari/ARM untested.
 - No TURN relay (strict NATs can fail), no host migration, host tuning change = brief resync hitch.
 - Dummies are solo only; MP has no bots. No sound/art/menus (out of scope per brief).
@@ -88,6 +94,12 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   joint points, hinge flags, end tags (handL/R, footL/R), vital bones (pelvis/torso/head).
 - `src/sim/moves.ts` — button bits (BTN), stance base poses (tuning stance1..4), guard pose, power move
   keyframes (3 keys each, player-local), pose blending. Poses are {hand, axis, edge?} in player-local space.
+- `src/client/models.ts` — hi-res render models. Sliceable parts carry `ShapePart.vis` = {desc (template id:
+  bamboo/box/bone), cuts (plane history in template frame, keep +normal side), off (template→piece offset)}.
+  The client slices the hi-res template by those planes (same slicer) → visual matches physics cuts; colliders stay
+  simple hulls (bamboo 8-gon equal-area, bones = boxes / 8-sided cylinders). Smooth normals on skin (hard edges
+  > ~44°), flat cut faces, vertex colours from template coords (gi/obi/hakama/skin/hair/headband, bamboo nodes).
+  Hands/feet are render-only extras at the piece holding the `end` tag. Sword visual is built from collider dims.
 - `src/sim/slicer.ts` — convex mesh plane slicer on plain arrays: clip triangles, cap with sorted
   intersection ring (collinear points dropped), `fixConvexWinding`. MeshData.capStart marks cut-face tris.
 - `src/net/rollback.ts` — GGPO core: actual inputs per tick/slot, prediction = repeat last input
@@ -157,8 +169,17 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
 ## Combat / cutting rules
 
 - Cut: blade collider touching a cuttable prop, relative speed at contact ≥ cutting.cutSpeedThreshold,
-  and not a flat hit (|dir·bladeFlatNormal| ≤ edgeTolerance). Plane normal = bladeAxis × velocityDir.
-  Pieces become convex-hull bodies (density kept), get velocity + separation; blade keeps
+  and not a flat hit: |dir·bladeFlatNormal| ≤ tol, tol ramps edgeTolerance → fastEdgeTolerance between the
+  threshold and fastCutSpeed (hard hits cut even off-angle). Planes tried in order: blade plane through its
+  centre line, swept plane (axis × dir) through the centre line, swept plane through the contact point.
+- Contact points come from the OTHER collider's local manifold point + its pose. (Mapping the blade-local point
+  with the post-step blade pose shifted it by the whole tick's swing → planes missed → bounces.)
+- Edge: the blade PLANE follows motion, sign-agnostic (no 180° wrist flips on swing reversal), plus `edgeAssist`
+  lerps the edge target toward the blade's real velocity and an extra roll torque about the actual blade axis
+  (`edgeRollTorque`, `aim.edgeRollFrequency`) turns the flat ⟂ velocity. Before: fast swings landed flat (|flat|≈1).
+- Fresh pieces ignore the cutting sword for `ghostSeconds` (collider groups, restored in `expireGhosts`) so the
+  swing follows through instead of snagging on the halves.
+- Pieces become convex-hull bodies (density kept), get velocity + separation; blade keeps
   (1 − cutDrag) of its pre-step velocity. Pieces with volume ≥ 2·minPieceVolume stay cuttable. ≤3 cuts
   per sword per tick, capped by cutting.maxEntities.
 - Bamboo: 4 groves × stalksPerGrove stalks × segments, all fixed. Cutting a rooted segment keeps the
@@ -196,7 +217,12 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   Their control choice: mouse looks by default, LMB-hold swings, RMB guard/parry, thrust → Mouse5; chose
   impale (vital = kill, limb = sever) and per-stance power moves. F as Mouse5 fallback, Space/Shift/C keys,
   dummies inside the deterministic sim, and the stable-PD fix = my calls. Net PROTOCOL = 3.
-- Out of scope still: art, sound, menus beyond the tiny lobby bar.
+- 2026-12-14: user: "higher res models, simple hitboxes; with sufficient force the sword should cut bamboo
+  with ease, it bounces off". My calls: render templates + cut-plane history (not hi-res meshes in sim state),
+  samurai-ish palette, straight double-bevel blade (edge is sign-agnostic now, a curved one-edged katana would
+  visibly swing spine-first), block-only dummies can't wound. Net PROTOCOL = 4. Dev-only `window.__script =
+  (tick) => Partial<InputFrame>` hook for automated browser checks.
+- Out of scope still: sound, menus beyond the tiny lobby bar.
 
 ---
 

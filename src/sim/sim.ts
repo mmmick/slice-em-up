@@ -30,11 +30,29 @@ export type ShapeDesc =
 
 export type PartRole = 'ground' | 'post' | 'box' | 'bamboo' | 'body' | 'head' | 'grip' | 'guard' | 'blade';
 
+/** What the client should draw for a sliceable part (the collider stays a simple hull). */
+export type VisDesc =
+  | { t: 'bamboo'; r: number; hh: number }
+  | { t: 'box'; hx: number; hy: number; hz: number }
+  | { t: 'bone'; bone: Bone };
+
+/**
+ * Hi-res visual of a sliced part: template `desc` (in its own frame), clipped to the +normal side
+ * of every plane in `cuts` (template frame), then translated by -`off` into the piece's local frame.
+ * Render-only: never read by the simulation.
+ */
+export interface VisRef {
+  desc: VisDesc;
+  cuts: readonly Plane[];
+  off: V3;
+}
+
 export interface ShapePart {
   shape: ShapeDesc;
   /** offset of the part in the entity's local frame */
   offset: V3;
   role: PartRole;
+  vis?: VisRef;
 }
 
 export type EntityKind = 'ground' | 'post' | 'prop' | 'body' | 'sword';
@@ -65,12 +83,15 @@ interface EntityState {
   tip: V3 | null;
   /** still connected to its owner's pelvis through joints */
   attached: boolean;
+  /** fresh cut piece: ignores sword `ghostSlot` until tick `ghostUntil` (lets the blade follow through) */
+  ghostUntil: number;
+  ghostSlot: number;
   pos: V3;
   rot: Q4;
 }
 
 /** Read-only view of an entity for the client. `parts` identity changes => rebuild mesh. */
-export type EntityView = Readonly<Pick<EntityState, 'id' | 'kind' | 'slot' | 'parts' | 'pos' | 'rot' | 'bone' | 'attached'>>;
+export type EntityView = Readonly<Pick<EntityState, 'id' | 'kind' | 'slot' | 'parts' | 'pos' | 'rot' | 'bone' | 'attached' | 'end' | 'tip'>>;
 
 type JointKind = 'ball' | 'hinge' | 'grip';
 interface JointRec {
@@ -413,6 +434,7 @@ export class Sim {
     const p = b.translation(), r = b.rotation();
     const e: EntityState = {
       slot: -1, mesh: null, cuttable: false, density: 0, stalk: -1, seg: -1, bone: '', end: '', tip: null, attached: false,
+      ghostUntil: 0, ghostSlot: -1,
       ...fields,
       id: this.s.nextId++,
       pos: { x: p.x, y: p.y, z: p.z },
@@ -444,7 +466,7 @@ export class Sim {
 
   /** Convex body built from a mesh (props and ragdoll pieces). Returns null if the hull fails. */
   private meshBody(mesh: MeshData, pos: V3, rot: Q4, fixed: boolean, density: number,
-    extra: Partial<EntityState> & { role: PartRole; groups: number; ccd?: boolean }): EntityState | null {
+    extra: Partial<EntityState> & { role: PartRole; groups: number; ccd?: boolean; vis?: VisRef }): EntityState | null {
     const desc = RAPIER.ColliderDesc.convexHull(mesh.positions);
     if (!desc) return null;
     const bdesc = (fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(extra.ccd ?? true))
@@ -455,10 +477,11 @@ export class Sim {
     const c = this.world.createCollider(
       desc.setCollisionGroups(extra.groups).setDensity(density).setFriction(extra.kind === 'body' ? 0.5 : 0.7).setRestitution(0.05),
       body);
-    const { role, groups: _g, ccd: _c, ...rest } = extra;
+    const { role, groups: _g, ccd: _c, vis, ...rest } = extra;
+    const part: ShapePart = vis ? { shape: { type: 'mesh', mesh }, offset: v3(), role, vis } : { shape: { type: 'mesh', mesh }, offset: v3(), role };
     return this.addEntity({
       kind: 'prop', ...rest, body: body.handle, colliders: [c.handle],
-      parts: [{ shape: { type: 'mesh', mesh }, offset: v3(), role }], mesh, density, cuttable: true,
+      parts: [part], mesh, density, cuttable: true,
     });
   }
 
@@ -498,12 +521,17 @@ export class Sim {
     const s = t.props.boxSize / 2;
     const bm = boxMesh(s, s, s);
     const boxDensity = t.props.boxMass / meshVolume(bm);
-    this.meshBody(bm, v3(0.8, s, -1.4), IDENTITY, false, boxDensity, { role: 'box', groups: GROUPS_PROP });
-    this.meshBody(bm, v3(-1.0, s, 1.1), yawQuat(0.5), false, boxDensity, { role: 'box', groups: GROUPS_PROP });
+    const boxVis: VisRef = { desc: { t: 'box', hx: s, hy: s, hz: s }, cuts: [], off: v3() };
+    this.meshBody(bm, v3(0.8, s, -1.4), IDENTITY, false, boxDensity, { role: 'box', groups: GROUPS_PROP, vis: boxVis });
+    this.meshBody(bm, v3(-1.0, s, 1.1), yawQuat(0.5), false, boxDensity, { role: 'box', groups: GROUPS_PROP, vis: boxVis });
 
     const b = t.bamboo;
     const segs = Math.max(1, Math.round(b.segments));
-    const segMesh = cylinderMesh(b.radius, b.segmentLength / 2, 10);
+    // simple 8-sided hull with the same cross-section area as the round visual
+    const SIDES = 8;
+    const hullR = b.radius * Math.sqrt(PI / (SIDES / 2 * dsin(TAU / SIDES)));
+    const segMesh = cylinderMesh(hullR, b.segmentLength / 2, SIDES);
+    const segVis: VisRef = { desc: { t: 'bamboo', r: b.radius, hh: b.segmentLength / 2 }, cuts: [], off: v3() };
     for (const [gx, gz] of [[3.4, 3.4], [-3.4, 3.4], [3.4, -3.4], [-3.4, -3.4]] as const) {
       for (let i = 0; i < Math.max(1, Math.round(b.stalksPerGrove)); i++) {
         const x = gx + this.rng.range(-0.7, 0.7);
@@ -511,7 +539,7 @@ export class Sim {
         const stalk = this.s.nextStalk++;
         for (let k = 0; k < segs; k++) {
           const y = (k + 0.5) * b.segmentLength + k * 0.002;
-          this.meshBody(segMesh, v3(x, y, z), IDENTITY, true, b.density, { role: 'bamboo', groups: GROUPS_PROP, stalk, seg: k });
+          this.meshBody(segMesh, v3(x, y, z), IDENTITY, true, b.density, { role: 'bamboo', groups: GROUPS_PROP, stalk, seg: k, vis: segVis });
         }
       }
     }
@@ -605,6 +633,7 @@ export class Sim {
       const e = this.meshBody(d.mesh, ps.pos, ps.rot, false, mass / meshVolume(d.mesh), {
         kind: 'body', slot: p.slot, bone: d.bone, end: d.end, tip: d.end ? v3(0, -d.halfLen, 0) : null,
         attached: true, role: d.bone === 'head' ? 'head' : 'body', groups: bodyGroups(p.slot), ccd: false,
+        vis: { desc: { t: 'bone', bone: d.bone }, cuts: [], off: v3() },
       })!;
       ents.set(d.bone, e);
     }
@@ -707,15 +736,32 @@ export class Sim {
   }
 
   /** World sword target (grip centre + orientation) for a player-local pose, relative to the pelvis. */
-  private swordTarget(p: PlayerState, base: V3, pose: LocalPose, updateEdge: boolean): { pos: V3; rot: Q4 } {
+  private swordTarget(p: PlayerState, base: V3, pose: LocalPose, updateEdge: boolean, bladeVel?: V3): { pos: V3; rot: Q4 } {
     const a = this.tuning.aim;
     const hand = pose.hand;
     if (updateEdge) {
       const motion = p.prevHand ? sub(hand, p.prevHand) : v3();
       p.prevHand = hand;
       if (pose.edge) p.edge = norm(lerp(p.edge, pose.edge, 0.5), pose.edge);
-      else if (len(motion) / DT > a.edgeMinSpeed) {
-        p.edge = norm(lerp(p.edge, norm(motion), Math.min(1, Math.max(0, a.edgeTurnRate))), p.edge);
+      else {
+        // the blade PLANE follows the motion; take whichever edge sign is closer so reversing a swing
+        // doesn't demand a 180-degree wrist roll (cuts are judged on the plane, not the edge sign)
+        const toward = (d: V3): V3 => (dot(d, p.edge) < 0 ? scale(d, -1) : d);
+        if (len(motion) / DT > a.edgeMinSpeed) {
+          p.edge = norm(lerp(p.edge, toward(norm(motion)), Math.min(1, Math.max(0, a.edgeTurnRate))), p.edge);
+        }
+        // edge assist: turn the edge into where the blade is actually going (world velocity -> player-local),
+        // so fast swings land edge-first instead of slapping with the flat
+        if (bladeVel && a.edgeAssist > 0) {
+          const s = dsin(p.yaw), c = dcos(p.yaw);
+          const bl = v3(-c * bladeVel.x + s * bladeVel.z, bladeVel.y, s * bladeVel.x + c * bladeVel.z);
+          const perp = sub(bl, scale(pose.axis, dot(bl, pose.axis) / Math.max(1e-6, dot(pose.axis, pose.axis))));
+          const sp = len(perp);
+          if (sp > a.edgeMinSpeed) {
+            const k = Math.min(1, a.edgeAssist) * Math.min(1, sp / Math.max(0.1, this.tuning.cutting.cutSpeedThreshold));
+            p.edge = norm(lerp(p.edge, toward(scale(perp, 1 / sp)), k), p.edge);
+          }
+        }
       }
     }
     const axisLocal = pose.axis;
@@ -747,6 +793,8 @@ export class Sim {
     W.numSolverIterations = Math.max(1, Math.round(t.physics.solverIterations));
     W.maxCcdSubsteps = Math.max(1, Math.round(t.physics.maxCcdSubsteps));
 
+    this.expireGhosts();
+
     // forces persist in Rapier until reset: clear every actuated body first
     for (const e of this.s.entities) {
       if (e.kind !== 'body' && e.kind !== 'sword') continue;
@@ -775,6 +823,31 @@ export class Sim {
     this.processCuts(pre);
     this.processRespawns();
     this.syncEntities();
+  }
+
+  /** Collision groups an entity normally has. */
+  private baseGroups(e: EntityState): number {
+    return e.kind === 'body' ? bodyGroups(e.slot) : GROUPS_PROP;
+  }
+
+  /** Fresh cut pieces stop colliding with the cutting sword for a moment, so the swing carries through. */
+  private ghostFrom(e: EntityState, slot: number, ticks: number): void {
+    if (ticks <= 0 || slot < 0) return;
+    const g = this.baseGroups(e);
+    const masked = ((g & 0xffff0000) | (g & 0xffff & ~G_SWORD(slot))) >>> 0;
+    for (const h of e.colliders) this.world.getCollider(h).setCollisionGroups(masked);
+    e.ghostUntil = this.s.tick + ticks;
+    e.ghostSlot = slot;
+  }
+
+  private expireGhosts(): void {
+    for (const e of this.s.entities) {
+      if (e.ghostSlot < 0 || this.s.tick < e.ghostUntil) continue;
+      const g = this.baseGroups(e);
+      for (const h of e.colliders) this.world.getCollider(h).setCollisionGroups(g);
+      e.ghostSlot = -1;
+      e.ghostUntil = 0;
+    }
   }
 
   private applyCommand(c: SimCommand): void {
@@ -1038,8 +1111,12 @@ export class Sim {
   private stepSword(p: PlayerState, base: V3, pose: LocalPose, strengthMul: number): { pos: V3; rot: Q4 } | null {
     const t = this.tuning;
     const pd = t.pd;
-    const body = this.body(this.byId.get(p.swordEnt)!);
-    const target = this.swordTarget(p, base, pose, true);
+    const se = this.byId.get(p.swordEnt)!;
+    const body = this.body(se);
+    // blade velocity at ~2/3 of its length (where most cuts land)
+    const cop = this.toWorldOf(se, v3(0, t.sword.gripLength / 2 + 0.024 + t.sword.bladeLength * 0.65, 0));
+    const bv = body.velocityAtPoint(cop);
+    const target = this.swordTarget(p, base, pose, true, p.arms > 0 ? { x: bv.x, y: bv.y, z: bv.z } : undefined);
     const d = this.debug[p.slot]!;
     d.targetPos = target.pos;
     d.targetRot = target.rot;
@@ -1089,10 +1166,41 @@ export class Sim {
     ), pd.maxTorque * strength);
 
     body.addForce(force, true);
-    body.addTorque(torque, true);
+    body.addTorque(add(torque, this.edgeRollTorque(body, bv, pose.edge !== null)), true);
     d.forceUsed = len(force) / Math.max(1e-6, pd.maxForce);
     d.torqueUsed = len(torque) / Math.max(1e-6, pd.maxTorque);
     return target;
+  }
+
+  /**
+   * Wrist roll: extra torque about the blade's ACTUAL axis that turns its edge (either side) into
+   * the blade's real velocity. The main PD lags in roll during fast swings, which made hard hits
+   * land flat and bounce off.
+   */
+  private edgeRollTorque(body: RAPIER.RigidBody, vel: V3, forcedEdge: boolean): V3 {
+    const a = this.tuning.aim;
+    if (a.edgeAssist <= 0 || forcedEdge) return v3();
+    const r = body.rotation();
+    const A = qRotate(r, AXIS_Y);
+    const E = qRotate(r, v3(0, 0, 1));
+    const vp = sub(vel, scale(A, dot(vel, A)));
+    const sp = len(vp);
+    if (sp < a.edgeMinSpeed) return v3();
+    let e = scale(vp, 1 / sp);
+    if (dot(e, E) < 0) e = scale(e, -1);
+    const sinErr = dot(cross(E, e), A);
+    const w = body.angvel();
+    const wAxis = dot({ x: w.x, y: w.y, z: w.z }, A);
+    const gain = Math.min(1, a.edgeAssist) * Math.min(1, sp / Math.max(0.1, this.tuning.cutting.cutSpeedThreshold));
+    const acc = pdAcc(scale(A, sinErr), scale(A, -wAxis), a.edgeRollFrequency, 1);
+    const I = body.effectiveAngularInertia();
+    const tq = v3(
+      I.m11 * acc.x + I.m12 * acc.y + I.m13 * acc.z,
+      I.m21 * acc.x + I.m22 * acc.y + I.m23 * acc.z,
+      I.m31 * acc.x + I.m32 * acc.y + I.m33 * acc.z,
+    );
+    // keep only the roll component (inertia can mix axes)
+    return scale(A, dot(tq, A) * gain);
   }
 
   // ------------------------------------------------------------ AI dummies (deterministic, solo only)
@@ -1157,15 +1265,20 @@ export class Sim {
 
   // ------------------------------------------------------------ blade contacts
 
+  /**
+   * World contact points between a blade and another collider, taken on the OTHER collider's surface.
+   * Manifold points are collider-local from the narrow phase (before integration); mapping them with
+   * the blade's post-step pose shifted them by the whole swing distance of that tick.
+   */
   private bladeContacts(blade: RAPIER.Collider, other: RAPIER.Collider): V3[] {
     const pts: V3[] = [];
+    const ot = other.translation(), or = other.rotation();
     this.world.contactPair(blade, other, (m, flipped) => {
       for (let i = 0; i < m.numContacts(); i++) {
         if (m.contactDist(i) > 0.01) continue;
-        const lp = flipped ? m.localContactPoint2(i) : m.localContactPoint1(i);
+        const lp = flipped ? m.localContactPoint1(i) : m.localContactPoint2(i);
         if (!lp) continue;
-        const bt = blade.translation(), br = blade.rotation();
-        pts.push(add({ x: bt.x, y: bt.y, z: bt.z }, qRotate(br, lp)));
+        pts.push(add({ x: ot.x, y: ot.y, z: ot.z }, qRotate(or, lp)));
       }
     });
     return pts;
@@ -1239,6 +1352,8 @@ export class Sim {
       for (const e of cands) {
         if (cuts >= 3 || this.s.entities.length + 2 > c.maxEntities) break;
         if (!this.byId.has(e.id)) continue;
+        // training dummies with attacks off only block: their sword never wounds
+        if (e.kind === 'body' && p.bot && this.tuning.bots.attack < 0.5) continue;
         const targetBody = this.body(e);
         const pts = this.bladeContacts(blade, this.world.getCollider(e.colliders[0]!));
         if (pts.length === 0) continue;
@@ -1269,13 +1384,24 @@ export class Sim {
         }
 
         if (speed < c.cutSpeedThreshold) continue;
-        if (Math.abs(dot(dir, flat)) > c.edgeTolerance) continue; // flat of the blade: just a slap
+        // flat of the blade = just a slap; the harder the hit, the more off-angle it may be and still cut
+        const fast = Math.min(1, Math.max(0, (speed - c.cutSpeedThreshold) / Math.max(1e-3, c.fastCutSpeed - c.cutSpeedThreshold)));
+        const tol = c.edgeTolerance + (Math.max(c.edgeTolerance, c.fastEdgeTolerance) - c.edgeTolerance) * fast;
+        if (Math.abs(dot(dir, flat)) > tol) continue;
+        // cut along the blade's own plane (through its centre line); if that misses the target
+        // (glancing contact), fall back to the plane the blade sweeps (axis x motion), through the
+        // centre line and then through the contact point
+        const bt = blade.translation();
+        const centre = { x: bt.x, y: bt.y, z: bt.z };
+        const planes: Plane[] = [{ point: centre, normal: flat }];
         const n = cross(axis, dir);
-        if (len(n) < 1e-3) continue;
-        const plane = { point: pt, normal: norm(n) };
-        if (this.cutEntity(e, plane, rel, p.slot)) {
-          cuts++;
-          p.lastCut = plane;
+        if (len(n) > 1e-3) planes.push({ point: centre, normal: norm(n) }, { point: pt, normal: norm(n) });
+        for (const plane of planes) {
+          if (this.cutEntity(e, plane, rel, p.slot)) {
+            cuts++;
+            p.lastCut = plane;
+            break;
+          }
         }
       }
       if (cuts > 0) {
@@ -1315,6 +1441,7 @@ export class Sim {
     const frontRooted = wasFixed && minWorldY(halves.front) < minWorldY(halves.back);
     const lin = body.linvel(), ang = body.angvel();
     const role = e.parts[0]?.role ?? 'box';
+    const pvis = e.parts[0]?.vis;
     const groupsOf = isBody ? bodyGroups(e.slot) : GROUPS_PROP;
 
     const made: { ent: EntityState; centre: V3; front: boolean }[] = [];
@@ -1324,8 +1451,13 @@ export class Sim {
       const pos = add(tPos, qRotate(tRot, centre));
       const front = sign === 1;
       const hasTip = e.tip !== null && side(e.tip) === front;
+      const vis: VisRef | undefined = pvis && {
+        desc: pvis.desc,
+        cuts: [...pvis.cuts, { point: add(local.point, pvis.off), normal: scale(local.normal, sign) }],
+        off: add(pvis.off, centre),
+      };
       const piece = this.meshBody(mesh, pos, tRot, rooted, e.density, {
-        kind: e.kind, slot: e.slot, role, groups: groupsOf, ccd: !isBody,
+        kind: e.kind, slot: e.slot, role, groups: groupsOf, ccd: !isBody, vis,
         stalk: rooted ? e.stalk : -1, seg: rooted ? e.seg : -1,
         bone: e.bone, end: hasTip ? e.end : '', tip: hasTip ? sub(e.tip!, centre) : null, attached: e.attached,
       });
@@ -1334,6 +1466,7 @@ export class Sim {
         return false;
       }
       made.push({ ent: piece, centre, front });
+      this.ghostFrom(piece, attacker, Math.round(c.ghostSeconds * TICK_RATE));
       if (!rooted) {
         const pb = this.body(piece);
         const base = wasFixed ? v3() : add({ x: lin.x, y: lin.y, z: lin.z }, cross({ x: ang.x, y: ang.y, z: ang.z }, sub(pos, tPos)));

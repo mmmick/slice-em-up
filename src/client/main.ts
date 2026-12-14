@@ -176,6 +176,9 @@ async function main(): Promise<void> {
       f.aimDX += dir[0]! * 9 * MOUSE_FIXED;
       f.aimDY += dir[1]! * 9 * MOUSE_FIXED;
     }
+    // dev-only automation hook: window.__script = (tick) => Partial<InputFrame>
+    const script = import.meta.env.DEV ? (window as unknown as { __script?: (t: number) => Partial<InputFrame> }).__script : undefined;
+    if (script && session.sim) Object.assign(f, script(session.sim.tick));
     return f;
   };
 

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { EntityView, PartRole, ShapePart, Sim, Tuning } from '../sim';
+import { endEffector, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
@@ -60,7 +62,14 @@ export class Renderer {
     this.scene.background = new THREE.Color(0x9fb4c8);
     this.scene.fog = new THREE.Fog(0x9fb4c8, 25, 70);
 
-    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x4a4a3a, 1.2));
+    // soft image-based light so metal (the blade) has something to reflect
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.45;
+    pmrem.dispose();
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x4a4a3a, 0.9));
     this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -69,8 +78,10 @@ export class Renderer {
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.sun.target);
 
-    const grid = new THREE.GridHelper(80, 80, 0x3d4438, 0x4b5346);
-    grid.position.y = 0.002;
+    const grid = new THREE.GridHelper(80, 40, 0x4a5243, 0x56604d);
+    grid.position.y = 0.003;
+    (grid.material as THREE.Material).opacity = 0.35;
+    (grid.material as THREE.Material).transparent = true;
     this.scene.add(grid);
 
     window.addEventListener('resize', () => {
@@ -190,11 +201,68 @@ export class Renderer {
     const seeThrough = e.slot >= 0 && e.slot === this.localSlot && e.kind === 'body' && e.attached &&
       (e.bone === 'head' || e.bone === 'torso');
     for (const part of e.parts) group.add(this.buildPart(part, e.slot, seeThrough));
+    if (e.kind === 'body' && e.end && e.tip) {
+      const fx = endEffector(e.end);
+      if (fx) {
+        fx.position.set(e.tip.x, e.tip.y, e.tip.z);
+        fx.castShadow = true;
+        fx.receiveShadow = true;
+        group.add(fx);
+      }
+    }
     return group;
   }
 
-  private buildPart(part: ShapePart, slot: number, seeThrough: boolean): THREE.Mesh {
+  private groundTexture(): THREE.Texture {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    const g = cv.getContext('2d')!;
+    g.fillStyle = '#5d6853';
+    g.fillRect(0, 0, 256, 256);
+    // deterministic speckle (render-only, so Math.random would be fine too)
+    let s = 12345;
+    const rnd = (): number => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (let i = 0; i < 2600; i++) {
+      const v = rnd();
+      g.fillStyle = v < 0.5 ? `rgba(40,52,34,${0.25 + rnd() * 0.3})` : `rgba(138,150,104,${0.15 + rnd() * 0.25})`;
+      const x = rnd() * 256, y = rnd() * 256;
+      g.fillRect(x, y, 1 + rnd() * 2.5, 1 + rnd() * 5);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(40, 40);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+  }
+
+  private buildPart(part: ShapePart, slot: number, seeThrough: boolean): THREE.Object3D {
     const s = part.shape;
+    if ((part.role === 'grip' || part.role === 'guard' || part.role === 'blade') && s.type === 'box') {
+      const o = swordPart(part.role, s.hx, s.hy, s.hz);
+      o.position.set(part.offset.x, part.offset.y, part.offset.z);
+      o.traverse((m) => {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      });
+      return o;
+    }
+    if (part.vis) {
+      const team = new THREE.Color(SLOT_COLORS[slot] ?? 0x888888);
+      const skin = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: part.role === 'bamboo' ? 0.55 : 0.8,
+        transparent: seeThrough,
+        opacity: seeThrough ? 0.45 : 1,
+        depthWrite: !seeThrough,
+      });
+      const cut = new THREE.MeshStandardMaterial({ color: CUT_FACE[part.role] ?? 0xf0e0b0, roughness: 0.9 });
+      const mesh = new THREE.Mesh(visGeometry(part.vis, { team }), [skin, cut]);
+      mesh.position.set(part.offset.x, part.offset.y, part.offset.z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
     let color = ROLE_COLOR[part.role];
     if (slot >= 0 && (part.role === 'body' || part.role === 'grip')) color = SLOT_COLORS[slot] ?? color;
     const mat = new THREE.MeshStandardMaterial({
@@ -210,9 +278,13 @@ export class Renderer {
     switch (s.type) {
       case 'box':
         geo = new THREE.BoxGeometry(s.hx * 2, s.hy * 2, s.hz * 2);
+        if (part.role === 'ground') {
+          mat.map = this.groundTexture();
+          mat.color.set(0xffffff);
+        }
         break;
       case 'cylinder':
-        geo = new THREE.CylinderGeometry(s.radius, s.radius, s.halfHeight * 2, 20);
+        geo = new THREE.CylinderGeometry(s.radius, s.radius, s.halfHeight * 2, 40);
         break;
       case 'capsule':
         geo = new THREE.CapsuleGeometry(s.radius, s.halfHeight * 2, 6, 16);
