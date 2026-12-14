@@ -2,6 +2,7 @@
 // A sliced piece = its template clipped by the piece's cut history (VisRef), so the visual
 // matches the physics cuts exactly without the sim ever knowing about render meshes.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { VisDesc, VisRef } from '../sim';
 import { BONE } from '../sim/skeleton';
 import { coreMesh, pieceMesh } from './templates';
@@ -222,25 +223,30 @@ export function bambooLeaves(vis: VisRef, seed: number): THREE.Object3D | null {
   const g = new THREE.Group();
   let s = seed * 9301 + 49297;
   const rnd = (): number => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  // all leaves of this top merged into one geometry (one draw call instead of twenty)
+  const parts: THREE.BufferGeometry[] = [];
+  const branch = new THREE.Object3D(), fan = new THREE.Object3D(), leaf = new THREE.Object3D();
+  branch.add(fan);
+  fan.add(leaf);
   for (let k = 0; k < 4; k++) {
     // a short branch, then a drooping fan of leaves at its end
-    const branch = new THREE.Group();
     branch.position.set(0, top - 0.02 - k * 0.06, 0);
-    branch.rotation.y = (k * 2.4 + rnd()) % (Math.PI * 2);
-    const fan = new THREE.Group();
+    branch.rotation.set(0, (k * 2.4 + rnd()) % (Math.PI * 2), 0);
     fan.position.set(0.06 + rnd() * 0.05, 0.04, 0);
-    branch.add(fan);
     for (let i = 0; i < 5; i++) {
-      const leaf = new THREE.Mesh(LEAF_GEO, LEAF_MAT);
       // tip out and down: yaw around the branch end, pitch past horizontal
       leaf.rotation.set(1.75 + rnd() * 0.6, -0.9 + (i / 4) * 1.8 + (rnd() - 0.5) * 0.3, 0, 'YXZ');
       leaf.scale.setScalar(0.8 + rnd() * 0.5);
-      leaf.castShadow = true;
-      fan.add(leaf);
+      branch.updateMatrixWorld(true);
+      parts.push(LEAF_GEO.clone().applyMatrix4(leaf.matrixWorld));
     }
-    g.add(branch);
   }
-  g.position.set(-vis.off.x, -vis.off.y, -vis.off.z);
+  const merged = mergeGeometries(parts)!;
+  for (const p of parts) p.dispose();
+  const mesh = new THREE.Mesh(merged, LEAF_MAT);
+  mesh.castShadow = true;
+  mesh.position.set(-vis.off.x, -vis.off.y, -vis.off.z);
+  g.add(mesh);
   return g;
 }
 

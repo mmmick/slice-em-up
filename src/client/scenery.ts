@@ -55,16 +55,18 @@ export class Scenery {
 
     // ---- distant hills: a ring of flattened low-poly cones, lost in the fog
     const hillMat = new THREE.MeshStandardMaterial({ color: 0x5d7457, roughness: 1, flatShading: true });
+    const hills: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2 + rnd() * 0.2;
       const r = 130 + rnd() * 70;
       const h = 10 + rnd() * 18;
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(18 + rnd() * 22, h, 7, 1), hillMat);
-      hill.position.set(Math.sin(a) * r, h / 2 - 1, Math.cos(a) * r);
-      hill.scale.z = 0.6 + rnd() * 0.6;
-      hill.rotation.y = rnd() * Math.PI;
-      scene.add(hill);
+      const g = new THREE.ConeGeometry(18 + rnd() * 22, h, 7, 1).toNonIndexed();
+      g.scale(1, 1, 0.6 + rnd() * 0.6);
+      g.rotateY(rnd() * Math.PI);
+      g.translate(Math.sin(a) * r, h / 2 - 1, Math.cos(a) * r);
+      hills.push(g);
     }
+    scene.add(new THREE.Mesh(mergeGeometries(hills)!, hillMat));
 
     // ---- grass tufts (instanced, no shadows); keep a bare patch where people fight
     // a tuft = a few leaning blades merged into one geometry
@@ -101,29 +103,29 @@ export class Scenery {
     // ---- cherry trees outside the post ring
     const bark = new THREE.MeshStandardMaterial({ color: 0x4a3226, roughness: 0.95 });
     const bloom = new THREE.MeshStandardMaterial({ color: 0xf2b6c6, roughness: 0.8, flatShading: true });
+    const trunks: THREE.BufferGeometry[] = [], blooms: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2 + 0.35 + rnd() * 0.3;
       const r = 12 + rnd() * 6;
       const base = new THREE.Vector3(Math.sin(a) * r, 0, Math.cos(a) * r);
       if (Math.abs(base.x) < 3 && base.z > 0) continue; // keep the torii view clear
-      const tree = new THREE.Group();
       const h = 2.2 + rnd() * 1.2;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, h, 8), bark);
-      trunk.position.y = h / 2;
-      trunk.rotation.z = (rnd() - 0.5) * 0.25;
-      tree.add(trunk);
+      const trunk = new THREE.CylinderGeometry(0.1, 0.18, h, 8).toNonIndexed();
+      trunk.translate(0, h / 2, 0);
+      trunk.rotateZ((rnd() - 0.5) * 0.25);
+      trunk.translate(base.x, 0, base.z);
+      trunks.push(trunk);
       for (let k = 0; k < 7; k++) {
-        const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7 + rnd() * 0.6, 1), bloom);
-        blob.position.set((rnd() - 0.5) * 2.2, h + (rnd() - 0.2) * 0.9, (rnd() - 0.5) * 2.2);
-        blob.scale.y = 0.7;
-        blob.castShadow = true;
-        tree.add(blob);
+        const blob = new THREE.IcosahedronGeometry(0.7 + rnd() * 0.6, 1);
+        blob.scale(1, 0.7, 1);
+        blob.translate(base.x + (rnd() - 0.5) * 2.2, h + (rnd() - 0.2) * 0.9, base.z + (rnd() - 0.5) * 2.2);
+        blooms.push(blob);
       }
-      trunk.castShadow = true;
-      tree.position.copy(base);
-      tree.rotation.y = rnd() * Math.PI * 2;
-      scene.add(tree);
     }
+    const trunkMesh = new THREE.Mesh(mergeGeometries(trunks)!, bark);
+    const bloomMesh = new THREE.Mesh(mergeGeometries(blooms)!, bloom);
+    trunkMesh.castShadow = bloomMesh.castShadow = true;
+    scene.add(trunkMesh, bloomMesh);
 
     // ---- torii gate behind the north edge
     const red = new THREE.MeshStandardMaterial({ color: 0xb8382a, roughness: 0.6 });
