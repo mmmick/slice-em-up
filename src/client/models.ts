@@ -185,9 +185,16 @@ function keeps(vis: VisRef, x: number, y: number, z: number): boolean {
   return vis.cuts.every((c) => (x - c.point.x) * c.normal.x + (y - c.point.y) * c.normal.y + (z - c.point.z) * c.normal.z >= 0);
 }
 
-const EYE_GEO = new THREE.SphereGeometry(0.011, 10, 8);
-const EYE_MAT = new THREE.MeshStandardMaterial({ color: 0x15110f, roughness: 0.3 });
-const BROW_GEO = new THREE.BoxGeometry(0.026, 0.006, 0.008);
+/** GPU resources reused by many objects: the renderer must never dispose these. */
+export const SHARED = new WeakSet<object>();
+const shared = <T extends object>(x: T): T => {
+  SHARED.add(x);
+  return x;
+};
+
+const EYE_GEO = shared(new THREE.SphereGeometry(0.011, 10, 8));
+const EYE_MAT = shared(new THREE.MeshStandardMaterial({ color: 0x15110f, roughness: 0.3 }));
+const BROW_GEO = shared(new THREE.BoxGeometry(0.026, 0.006, 0.008));
 
 /** Face details for a head piece (eyes, brows) where the piece still has them. Piece-local. */
 export function faceDetails(vis: VisRef): THREE.Object3D | null {
@@ -221,7 +228,7 @@ const LEAF_GEO = (() => {
   s.quadraticCurveTo(-0.024, 0.06, 0, 0);
   return new THREE.ShapeGeometry(s, 6);
 })();
-const LEAF_MAT = new THREE.MeshStandardMaterial({ color: 0x5f8f34, roughness: 0.7, side: THREE.DoubleSide });
+const LEAF_MAT = shared(new THREE.MeshStandardMaterial({ color: 0x5f8f34, roughness: 0.7, side: THREE.DoubleSide }));
 
 /** Leaf sprays at the top of a bamboo stalk's top segment, if this piece still has its top. */
 export function bambooLeaves(vis: VisRef, seed: number): THREE.Object3D | null {
@@ -258,7 +265,7 @@ export function bambooLeaves(vis: VisRef, seed: number): THREE.Object3D | null {
   return g;
 }
 
-const SAYA_MAT = new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 0.35, metalness: 0.1 });
+const SAYA_MAT = shared(new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 0.35, metalness: 0.1 }));
 /** Empty scabbard hanging at the left hip of an (uncut) pelvis. */
 export function scabbard(vis: VisRef): THREE.Object3D | null {
   if (vis.desc.t !== 'bone' || vis.desc.bone !== 'pelvis' || !keeps(vis, 0.15, 0.03, 0)) return null;
@@ -316,7 +323,7 @@ function gripTexture(): THREE.Texture {
   g.moveTo(0, 0); g.lineTo(32, 32); g.lineTo(0, 64); g.lineTo(64, 64); g.lineTo(32, 32); g.lineTo(64, 0);
   g.closePath();
   g.fill();
-  wrapTex = new THREE.CanvasTexture(cv);
+  wrapTex = shared(new THREE.CanvasTexture(cv));
   wrapTex.wrapS = wrapTex.wrapT = THREE.RepeatWrapping;
   wrapTex.repeat.set(2, 7);
   wrapTex.colorSpace = THREE.SRGBColorSpace;

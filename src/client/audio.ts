@@ -2,6 +2,7 @@
 // kill one-shots from Sim events. Everything is positional (listener = camera).
 import type * as THREE from 'three';
 import { MAX_PLAYERS, type SimEvent, type V3 } from '../sim';
+import { readStore, writeStore } from './input';
 
 interface Swoosh {
   gain: GainNode;
@@ -16,7 +17,7 @@ export class Sfx {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private swooshes: Swoosh[] = [];
-  muted = localStorage.getItem(MUTE_KEY) === '1';
+  muted = readStore(MUTE_KEY) === '1';
 
   /** Must be called from a user gesture (browsers block audio before one). */
   unlock(): void {
@@ -81,7 +82,7 @@ export class Sfx {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
-    localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
+    writeStore(MUTE_KEY, this.muted ? '1' : '0');
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.8, this.ctx.currentTime, 0.05);
     return this.muted;
   }

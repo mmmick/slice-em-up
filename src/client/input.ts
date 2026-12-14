@@ -8,6 +8,24 @@ import { BTN } from '../sim/moves';
  * Hold RMB = guard (mouse tilts / raises the guard). Mouse5 or F = stance power move.
  * Space jump, Shift sprint, C knee slide (while running), 1-4 stances, Q/E turn.
  */
+const clampSens = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.max(0.2, Math.min(3, v)) : 1);
+
+/** localStorage that never throws (blocked storage / sandboxed frames). */
+export function readStore(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+export function writeStore(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* ignore */
+  }
+}
+
 export class InputGatherer {
   private keys = new Set<string>();
   private aimX = 0;
@@ -19,11 +37,11 @@ export class InputGatherer {
   stance = 1;
   locked = false;
   /** per-player mouse multiplier (client only, applied before quantisation, so it works online) */
-  sensitivity = Number(localStorage.getItem('slice-em-up.sens') ?? '1') || 1;
+  sensitivity = clampSens(Number(readStore('slice-em-up.sens') ?? '1'));
 
   setSensitivity(v: number): void {
-    this.sensitivity = Math.max(0.2, Math.min(3, v));
-    localStorage.setItem('slice-em-up.sens', String(this.sensitivity));
+    this.sensitivity = clampSens(v);
+    writeStore('slice-em-up.sens', String(this.sensitivity));
   }
 
   /** one-shot hotkey handlers */

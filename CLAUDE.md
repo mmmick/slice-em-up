@@ -41,6 +41,7 @@ jump/sprint/knee slide) and solo AI dummies implemented. M5: hi-res render model
 | Lobby "Blade" preset (Katana / Nodachi / Wakizashi; sword tuning, rebuilt live), HUD cleanup (F3 stats, H help), title card | done | headless swap test; real 2-tab WebRTC: 0 desyncs |
 | Pelvis heading hold (`body.yawHoldFrequency` 3 Hz, yaw-only PD): stride yaw sway 17.7° → ~5° (≥ 4.5 Hz goes unstable with the joint chain) | done | clear-path walk/sprint measure |
 | Arterial spurts from torso/neck stumps; per-player Sens slider | done | screenshots |
+| Review fixes: regrow waits if a fighter/sword is in the spot and clears debris there; bots restart interrupted attacks; hinge limits follow live tuning (`limitKey` in state); shared GPU resources never disposed (`SHARED`), textures freed; cut/hit FX dedupe by place buckets; storage access can't throw | done | tests, headless, nettest, regrow run |
 | Block-only dummies can't wound (was: dummy guard killed you ~10x/40 s in ?demo) | done | headless |
 
 ## Next steps
@@ -263,7 +264,7 @@ tweakpane 4.0.5 (+ @tweakpane/core 2 for types), vite 8.4 (rolldown), typescript
   + critically damped sword PD = my calls; power moves left as they were. Net PROTOCOL = 5.
 - 2026-12-14: user: "keep iterating, go wild". My picks: power moves brought in line with the new swing pace,
   blood/chips/sparks/trails, procedural audio (no asset files), then joint limits + bamboo regrow, unit tests,
-  solo kill slow-mo, blunt-hit sounds. PROTOCOL 14.
+  solo kill slow-mo, blunt-hit sounds. PROTOCOL 15.
 - Out of scope still: menus beyond the tiny lobby bar.
 
 ---

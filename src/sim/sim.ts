@@ -187,6 +187,8 @@ interface JsState {
   nextStalk: number;
   /** replaced (never mutated) when a group changes */
   groups: SpawnGroup[];
+  /** hinge limit settings the live joints were built / updated with (tuning changes re-apply) */
+  limitKey: string;
   rng: number;
   entities: EntityState[];
   players: PlayerState[];
@@ -306,6 +308,17 @@ function twoBoneIK(root: V3, target: V3, l1: number, l2: number, pole: V3): { mi
   return { mid: add(add(root, scale(dir, a)), scale(perp, h)), end: add(root, scale(dir, dist)), normal: norm(cross(dir, perp)) };
 }
 
+const limitKeyOf = (t: Tuning): string => {
+  const b = t.body;
+  return [b.jointLimits >= 0.5 ? 1 : 0, b.elbowFlex, b.elbowHyper, b.kneeFlex, b.kneeHyper].join(',');
+};
+
+/** Simple 8-sided hull with the same cross-section area as a round visual of radius r. */
+function equalAreaHull(r: number, halfHeight: number): MeshData {
+  const SIDES = 8;
+  return cylinderMesh(r * Math.sqrt(PI / ((SIDES / 2) * dsin(TAU / SIDES))), halfHeight, SIDES);
+}
+
 /** Dummy free-swing attacks on the aim disc: [startU, startV, endU, endV]. */
 const BOT_SLASHES: readonly (readonly [number, number, number, number])[] = [
   [0.85, 0.8, -0.85, -0.7], // kesa-giri: high right to low left
@@ -348,7 +361,7 @@ export class Sim {
     this.world.timestep = DT;
     this.rng.state = opts.seed ?? 1;
     this.s = {
-      tick: 0, nextId: 1, nextStalk: 1, groups: [], rng: this.rng.state, entities: [], joints: [], bots: opts.bots ?? false,
+      tick: 0, nextId: 1, nextStalk: 1, groups: [], limitKey: limitKeyOf(tuning), rng: this.rng.state, entities: [], joints: [], bots: opts.bots ?? false,
       players: Array.from({ length: MAX_PLAYERS }, (_, slot) => this.blankPlayer(slot)),
     };
     this.buildLevel();
@@ -548,15 +561,32 @@ export class Sim {
     const data = kind === 'hinge' ? RAPIER.JointData.revolute(la, lb, AXIS_X) : RAPIER.JointData.spherical(la, lb);
     const j = this.world.createImpulseJoint(data, this.body(a), this.body(b), true);
     j.setContactsEnabled(false);
-    const lim = this.tuning.body;
-    if (kind === 'hinge' && lim.jointLimits >= 0.5) {
-      // angle = rotation of b relative to a about their shared local X (0 = same orientation = straight
-      // limb). Elbows flex negative about the arm-plane normal, knees positive about the body's left.
-      const elbow = b.bone.startsWith('forearm');
-      (j as RAPIER.RevoluteImpulseJoint).setLimits(
-        elbow ? -lim.elbowFlex : -lim.kneeHyper, elbow ? lim.elbowHyper : lim.kneeFlex);
-    }
+    if (kind === 'hinge') this.applyHingeLimits(j as RAPIER.RevoluteImpulseJoint, b);
     this.s.joints = [...this.s.joints, { h: j.handle, a: a.id, b: b.id, kind, la, lb }];
+  }
+
+  /**
+   * angle = rotation of b relative to a about their shared local X (0 = same orientation = straight
+   * limb). Elbows flex negative about the arm-plane normal, knees positive about the body's left.
+   */
+  private applyHingeLimits(j: RAPIER.RevoluteImpulseJoint, b: EntityState): void {
+    const lim = this.tuning.body;
+    const elbow = b.bone.startsWith('forearm');
+    if (lim.jointLimits >= 0.5) j.setLimits(elbow ? -lim.elbowFlex : -lim.kneeHyper, elbow ? lim.elbowHyper : lim.kneeFlex);
+    else j.setLimits(-PI * 1.02, PI * 1.02); // effectively free
+  }
+
+  /** Tuning changed the hinge limits: update every live elbow / knee (state-tracked, so peers agree). */
+  private syncHingeLimits(): void {
+    const key = limitKeyOf(this.tuning);
+    if (key === this.s.limitKey) return;
+    this.s.limitKey = key;
+    for (const rec of this.s.joints) {
+      if (rec.kind !== 'hinge') continue;
+      const j = this.world.getImpulseJoint(rec.h);
+      const b = this.byId.get(rec.b);
+      if (j && b) this.applyHingeLimits(j as RAPIER.RevoluteImpulseJoint, b);
+    }
   }
 
   private removeJoint(rec: JointRec): void {
@@ -622,9 +652,7 @@ export class Sim {
       // two fixed segments stacked on the stand; cutting one drops what's above, like bamboo
       const m = t.mats;
       const hh = m.height / 4;
-      const SIDES = 8;
-      const hullR = m.radius * Math.sqrt(PI / (SIDES / 2 * dsin(TAU / SIDES)));
-      const mesh = cylinderMesh(hullR, hh, SIDES);
+      const mesh = equalAreaHull(m.radius, hh);
       const vis: VisRef = { desc: { t: 'mat', r: m.radius, hh }, cuts: [], off: v3() };
       for (let k = 0; k < 2; k++) {
         const y = m.standHeight + hh + k * (2 * hh + 0.002);
@@ -634,10 +662,7 @@ export class Sim {
     }
     const b = t.bamboo;
     const segs = Math.max(1, Math.round(b.segments));
-    // simple 8-sided hull with the same cross-section area as the round visual
-    const SIDES = 8;
-    const hullR = b.radius * Math.sqrt(PI / (SIDES / 2 * dsin(TAU / SIDES)));
-    const segMesh = cylinderMesh(hullR, b.segmentLength / 2, SIDES);
+    const segMesh = equalAreaHull(b.radius, b.segmentLength / 2);
     const vis: VisRef = { desc: { t: 'bamboo', r: b.radius, hh: b.segmentLength / 2 }, cuts: [], off: v3() };
     for (let k = 0; k < segs; k++) {
       const y = (k + 0.5) * b.segmentLength + k * 0.002;
@@ -654,6 +679,7 @@ export class Sim {
     let changed = false;
     const groups = this.s.groups.map((g) => {
       if (g.cutTick < 0 || tick - g.cutTick < regrow) return g;
+      if (!this.clearForRegrow(g)) return g; // someone is standing in it: try again next tick
       for (const e of this.s.entities.filter((x) => x.stalk === g.id)) this.removeEntity(e);
       changed = true;
       return { ...g, cutTick: -1 };
@@ -668,6 +694,38 @@ export class Sim {
     debris.forEach((e, i) => {
       if (i < over || tick - e.born > debrisLife) this.removeEntity(e);
     });
+  }
+
+  /**
+   * Make room for a regrowing prop: debris in its volume is removed; a fighter or sword in it blocks
+   * the regrow (a fixed hull spawning inside them would launch them).
+   */
+  private clearForRegrow(g: SpawnGroup): boolean {
+    const t = this.tuning;
+    let shape: RAPIER.Shape, y: number;
+    if (g.type === 'box') {
+      const s = t.props.boxSize / 2 + 0.05;
+      shape = new RAPIER.Cuboid(s, s, s);
+      y = s;
+    } else if (g.type === 'mat') {
+      shape = new RAPIER.Cylinder(t.mats.height / 2 + 0.05, t.mats.radius + 0.06);
+      y = t.mats.standHeight + t.mats.height / 2;
+    } else {
+      const h = (Math.max(1, Math.round(t.bamboo.segments)) * t.bamboo.segmentLength) / 2;
+      shape = new RAPIER.Cylinder(h, t.bamboo.radius + 0.06);
+      y = h;
+    }
+    const hits: EntityState[] = [];
+    this.world.intersectionsWithShape({ x: g.x, y, z: g.z }, IDENTITY, shape, (c) => {
+      const parent = c.parent();
+      const e = parent ? this.byBody.get(parent.handle) : undefined;
+      if (e && !hits.includes(e)) hits.push(e);
+      return true;
+    }, RAPIER.QueryFilterFlags.EXCLUDE_FIXED);
+    if (hits.some((e) => e.kind === 'body' || e.kind === 'sword')) return false;
+    hits.sort((A, B) => A.id - B.id);
+    for (const e of hits) if (e.kind === 'prop' && e.stalk !== g.id) this.removeEntity(e);
+    return true;
   }
 
   private markCut(e: EntityState): void {
@@ -935,6 +993,7 @@ export class Sim {
     W.maxCcdSubsteps = Math.max(1, Math.round(t.physics.maxCcdSubsteps));
 
     this.expireGhosts();
+    this.syncHingeLimits();
 
     // forces persist in Rapier until reset: clear every actuated body first
     for (const e of this.s.entities) {
@@ -1463,6 +1522,12 @@ export class Sim {
     const threatSpeed = tip ? len(tip.vel) : 0;
     const threat = threatDist < 1.7 && threatSpeed > 3;
     p.botThreat = threat ? p.botThreat + 1 : 0;
+    const attacking = !(threat && tip && (B.block >= 0.5 || B.parry >= 0.5)) && B.attack >= 0.5 && dist < 2 && p.botCd === 0;
+    if (!attacking && p.botCharge > 0) {
+      // an interrupted attack starts over next time (no resuming mid-swing)
+      p.botCharge = 0;
+      p.botSlash = 0;
+    }
     if (threat && tip && (B.block >= 0.5 || B.parry >= 0.5)) {
       f.btn |= BTN.GUARD;
       const rel = sub(tip.pos, mePos);
@@ -1914,6 +1979,7 @@ function copyJs(js: JsState): JsState {
     nextId: js.nextId,
     nextStalk: js.nextStalk,
     groups: js.groups,
+    limitKey: js.limitKey,
     rng: js.rng,
     // nested objects inside entities/players are never mutated in place, so shallow copies suffice;
     // the joints array is replaced (never mutated) and its records are immutable

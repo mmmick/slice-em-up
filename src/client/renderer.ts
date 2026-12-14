@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { EntityView, PartRole, ShapePart, Sim, Tuning, VisRef } from '../sim';
 import { Fx } from './fx';
 import { Scenery } from './scenery';
-import { bambooLeaves, coreGeometry, endEffector, faceDetails, scabbard, swordPart, visGeometry } from './models';
+import { bambooLeaves, coreGeometry, endEffector, faceDetails, scabbard, SHARED, swordPart, visGeometry } from './models';
 
 const ROLE_COLOR: Record<PartRole, number> = {
   ground: 0x596152,
@@ -482,9 +482,14 @@ export class Renderer {
     this.scene.remove(obj);
     obj.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.geometry.dispose();
+        if (!SHARED.has(o.geometry)) o.geometry.dispose();
         const m = o.material as THREE.Material | THREE.Material[];
-        for (const x of Array.isArray(m) ? m : [m]) x.dispose();
+        for (const x of Array.isArray(m) ? m : [m]) {
+          if (SHARED.has(x)) continue;
+          const map = (x as THREE.MeshStandardMaterial).map;
+          if (map && !SHARED.has(map)) map.dispose();
+          x.dispose();
+        }
       }
     });
   }

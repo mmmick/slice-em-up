@@ -115,11 +115,13 @@ export class Fx {
   handle(events: SimEvent[], now: number, listener: THREE.Vector3, tick: number): void {
     for (const e of events) {
       if (tick - e.tick > 30) continue; // stale (e.g. piled up while the tab was hidden)
-      const r = (v: number): number => Math.round(v * 20);
+      // coarse position buckets: a rollback re-sim may move the same contact by a few cm
+      const r = (v: number, cell: number): number => Math.round(v / cell);
       const key = e.t === 'kill' ? `k${e.tick}:${e.slot}`
         : e.t === 'clash' ? `c${e.a}:${e.b}` // throttled per pair below
-        : e.t === 'hit' ? `h${e.role}` // throttled per material below
-        : `${e.t}${e.tick}:${r(e.pos.x)},${r(e.pos.y)},${r(e.pos.z)}`;
+        : e.t === 'hit' ? `h${e.role}:${r(e.pos.x, 0.5)},${r(e.pos.z, 0.5)}` // throttled per material + place
+        : e.t === 'cut' ? `x${e.tick}:${e.by}:${e.role}:${r(e.pos.x, 0.25)},${r(e.pos.y, 0.25)},${r(e.pos.z, 0.25)}`
+        : `${e.t}${e.tick}:${r(e.pos.x, 0.25)},${r(e.pos.y, 0.25)},${r(e.pos.z, 0.25)}`;
       const last = this.seen.get(key);
       const throttled = e.t === 'clash' || e.t === 'hit';
       if (throttled ? last !== undefined && now - last < (e.t === 'hit' ? 140 : 120) : last !== undefined) continue;
