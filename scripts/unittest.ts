@@ -101,13 +101,26 @@ const hinge = (a: { x: number; y: number; z: number; w: number }, b: { x: number
 };
 for (let t = 0; t < 900; t++) {
   const f: InputFrame = { moveX: 0, moveZ: 0, turn: 0, aimDX: 0, aimDY: 0, lookDX: 0, btn: 1, stance: 0 };
-  if (t < 36) f.turn = -1;
-  else if (t < 76) f.moveZ = 1;
-  else {
-    const ph = Math.floor((t - 76) / 14) % 4;
+  // steer toward the nearest standing bamboo (robust to gait / tuning changes), slash when close
+  const me = sim.entities.find((e) => e.kind === 'body' && e.bone === 'pelvis' && e.slot === 0);
+  const yaw = sim.players[0]!.yaw;
+  let near: { dx: number; dz: number; d: number } | null = null;
+  for (const e of sim.entities) {
+    if (e.parts[0]?.role !== 'bamboo' || !me) continue;
+    const dx = e.pos.x - me.pos.x, dz = e.pos.z - me.pos.z, d = Math.hypot(dx, dz);
+    if (!near || d < near.d) near = { dx, dz, d };
+  }
+  if (near && t < 600) {
+    const side = Math.sin(yaw) * near.dz - Math.cos(yaw) * near.dx; // >0: target to the right (turn +1 = right)
+    const ahead = Math.sin(yaw) * near.dx + Math.cos(yaw) * near.dz;
+    f.turn = ahead < 0 || Math.abs(side) > 0.25 * near.d ? (side > 0 ? 1 : -1) : 0;
+    if (near.d > 1.15 && f.turn === 0) f.moveZ = 1;
+    else if (near.d < 0.8) f.moveZ = -1;
+  }
+  if (t > 60) {
+    const ph = Math.floor((t - 60) / 14) % 4;
     f.aimDX = [110, 0, -110, 0][ph]! * MOUSE_FIXED;
     f.aimDY = [25, 0, -25, 0][ph]! * MOUSE_FIXED;
-    if (t % 120 < 10) f.moveZ = 1;
     if (t > 600) {
       f.stance = 1 + (Math.floor(t / 80) % 4);
       f.btn = t % 80 < 30 ? 4 : 0; // power moves: wind up, release
